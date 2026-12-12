@@ -282,15 +282,24 @@ class TestPatchesRegistry(unittest.TestCase):
         plugins_cc = REPO_ROOT / "src" / "third_party" / "blink" / "renderer" / "modules" / "plugins" / "dom_plugin_array.cc"
         patch_0027 = REPO_ROOT / "patches" / "0027-velox-domain-keyed-fingerprint-farbling.patch"
 
+        chrome_cbc = REPO_ROOT / "src" / "chrome" / "browser" / "chrome_content_browser_client.cc"
+        ua_utils = REPO_ROOT / "src" / "components" / "embedder_support" / "user_agent_utils.cc"
+
         self.assertIn("velox-farbling-seed", rph_cc.read_text(encoding="utf-8"))
+        self.assertIn("velox.farbling_seed", chrome_cbc.read_text(encoding="utf-8"))
+        self.assertIn('"Google Chrome"', ua_utils.read_text(encoding="utf-8"))
         self.assertIn("VeloxDeriveDomainFarblingKey", digest_cc.read_text(encoding="utf-8"))
-        self.assertIn("RegistrableDomain()", exec_cc.read_text(encoding="utf-8"))
+        ec_text = exec_cc.read_text(encoding="utf-8")
+        self.assertIn("RegistrableDomain()", ec_text)
+        self.assertIn('RegistrableDomain() == "google.com"', ec_text)
         self.assertIn("VeloxGetExecutionContextFarblingKey", nav_base_cc.read_text(encoding="utf-8"))
         self.assertIn("VeloxSetScopedCanvasFarblingKey", html_canvas_cc.read_text(encoding="utf-8"))
         self.assertIn("VeloxFarblePixmap", canvas_2d_cc.read_text(encoding="utf-8"))
         self.assertIn("VeloxFarbleRgbaBytes", webgl_cc.read_text(encoding="utf-8"))
         self.assertIn("VeloxFarbleAudioSpan", offline_audio_cc.read_text(encoding="utf-8"))
-        self.assertIn("VeloxGetExecutionContextFarblingKey", plugins_cc.read_text(encoding="utf-8"))
+        plugins_text = plugins_cc.read_text(encoding="utf-8")
+        self.assertNotIn("VeloxGetExecutionContextFarblingKey", plugins_text)
+        self.assertNotIn("farbled_filename", plugins_text)
         self.assertTrue(patch_0027.exists())
 
     def test_velox_startup_performance_optimizations(self):
@@ -398,6 +407,10 @@ class TestPatchesRegistry(unittest.TestCase):
             "0022-flicker-free-split-screen-and-docking-fix.patch",
             "0023-obsidian-design-spaces-menu-and-drag-to-split.patch",
             "0024-tab-close-right-selection-and-ntp-compact-redesign.patch",
+            "0024-universal-video-playback-and-media-diagnostics.patch",
+            "0026-velox-customizable-ntp-widgets-studio.patch",
+            "0027-velox-domain-keyed-fingerprint-farbling.patch",
+            "0028-velox-startup-performance-optimizations.patch",
         }
 
         for p in sorted(patches_dir.glob("*.patch")):
@@ -594,14 +607,32 @@ class TestUniversalMediaAndHardwareCompatibility(unittest.TestCase):
         rt_cc = REPO_ROOT / "src" / "content" / "renderer" / "render_thread_impl.cc"
         ms_cc = REPO_ROOT / "src" / "media" / "base" / "media_switches.cc"
         pip_cc = REPO_ROOT / "src" / "chrome" / "browser" / "picture_in_picture" / "auto_picture_in_picture_tab_helper.cc"
+        ms_impl = REPO_ROOT / "src" / "content" / "browser" / "media" / "session" / "media_session_impl.cc"
 
         rt_text = rt_cc.read_text(encoding="utf-8")
         ms_text = ms_cc.read_text(encoding="utf-8")
         pip_text = pip_cc.read_text(encoding="utf-8")
+        ms_impl_text = ms_impl.read_text(encoding="utf-8")
 
-        self.assertIn("RendererIsHidden() && RendererIsBackgrounded()", rt_text)
-        self.assertIn('BASE_FEATURE(kResolutionBasedDecoderPriority,\n             "ResolutionBasedDecoderPriority",\n             base::FEATURE_ENABLED_BY_DEFAULT);', ms_text)
+        on_mp = rt_text.split("void RenderThreadImpl::OnMemoryPressure(", 1)[1][:900]
+        self.assertIn("MEMORY_PRESSURE_LEVEL_CRITICAL", on_mp)
+        self.assertNotIn("MEMORY_PRESSURE_LEVEL_MODERATE", on_mp)
+        self.assertIn("#if BUILDFLAG(IS_ANDROID)", ms_text)
         self.assertIn("has_audio_focus_ || WasRecentlyAudible()", pip_text)
+        self.assertNotIn("has_safe_url_ && MeetsMediaEngagementConditions()", pip_text)
+        self.assertIn("HasSufficientlyVisibleVideo", ms_impl_text)
+        self.assertIn("HasVideo(id.player_id)", ms_impl_text)
+
+        pip_ctrl = (REPO_ROOT / "src" / "content" / "browser" / "picture_in_picture" / "video_picture_in_picture_window_controller_impl.cc").read_text(encoding="utf-8")
+        pip_session = (REPO_ROOT / "src" / "content" / "browser" / "picture_in_picture" / "picture_in_picture_session.cc").read_text(encoding="utf-8")
+        self.assertIn("RequestSeekTo(time)", pip_ctrl)
+        self.assertIn("SeekRelative", pip_ctrl)
+        self.assertIn("SyncMediaPositionForActivePlayer", pip_ctrl)
+        self.assertIn("SyncMediaPositionForActivePlayer", pip_session)
+        self.assertIn("IsMediaSessionRoutedToActivePlayer", pip_ctrl)
+        self.assertIn("OnPlaybackFallbackTimerExpired", pip_ctrl)
+        self.assertIn("OnSeekFallbackTimerExpired", pip_ctrl)
+        self.assertIn("window_->SetMediaPosition(*media_position_)", pip_ctrl)
 
     def test_required_media_documentation_deliverables_exist(self):
         docs_dir = REPO_ROOT / "docs"
@@ -619,6 +650,158 @@ class TestUniversalMediaAndHardwareCompatibility(unittest.TestCase):
             content = doc_path.read_text(encoding="utf-8")
             self.assertIn("CONFIRMED", content)
             self.assertGreater(len(content), 1500)
+
+
+class TestPhase1SmoothnessOptimizations(unittest.TestCase):
+    def test_no_layout_poisoning_and_single_tab_mpo_overlays(self):
+        bvl = (REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "views" / "frame" / "browser_view_layout.cc").read_text(encoding="utf-8")
+        mcv = (REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "views" / "frame" / "multi_contents_view.cc").read_text(encoding="utf-8")
+        cwv = (REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "views" / "frame" / "contents_web_view.cc").read_text(encoding="utf-8")
+
+        self.assertNotIn("browser_view_->UpdateSplitViewLayout();", bvl)
+        self.assertIn("const bool show_cards = split && !is_fullscreen;", mcv)
+        self.assertIn("applied_show_cards_ != show_cards", mcv)
+        self.assertIn("SkClipOp::kDifference", mcv)
+        self.assertNotIn("void MultiContentsView::OnPaint(", mcv)
+        self.assertIn("background_layer->rounded_corner_radii() == radii", cwv)
+
+    def test_super_pip_mpo_and_layered_window_opacity(self):
+        pip = (REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "views" / "overlay" / "video_overlay_window_views.cc").read_text(encoding="utf-8")
+        self.assertNotIn("CyberpunkPipBorderView", pip)
+        self.assertIn("constexpr int kPipRimThickness = 2;", pip)
+        self.assertIn("ApplyPipWindowOpacity", pip)
+        self.assertIn("WS_EX_LAYERED", pip)
+        self.assertIn("SetLayeredWindowAttributes", pip)
+
+    def test_compositor_vsync_auto_hide_and_no_idle_poll(self):
+        ahc = (REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "views" / "frame" / "velox_auto_hide_controller.cc").read_text(encoding="utf-8")
+        bvl = (REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "views" / "frame" / "browser_view_layout.cc").read_text(encoding="utf-8")
+        bfw = (REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "views" / "frame" / "browser_frame_view_win.cc").read_text(encoding="utf-8")
+
+        self.assertNotIn("SlideAnimation", ahc)
+        self.assertIn("ui::ScopedLayerAnimationSettings", ahc)
+        self.assertIn("gfx::Transform::MakeTranslation", ahc)
+        self.assertIn("GetCaptionButtonsView()", ahc)
+        self.assertIn("event_monitor_->GetLastMouseLocation()", ahc)
+        self.assertIn("cached_monitor_top_", ahc)
+        self.assertIn("if (!widget->IsActive())", ahc)
+        self.assertIn("OnTopContainerBoundsChanged(height)", bvl)
+        self.assertIn("return HTCLIENT;", bvl)
+        self.assertIn("BrowserFrameViewWin::GetCaptionButtonsView()", bfw)
+
+    def test_async_debounced_spaces_io_and_canvas_balance(self):
+        tb = (REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "views" / "toolbar" / "toolbar_view.cc").read_text(encoding="utf-8")
+        self.assertIn("GetVeloxIoTaskRunner", tb)
+        self.assertIn("TaskShutdownBehavior::BLOCK_SHUTDOWN", tb)
+        self.assertIn("save_debounce_timer", tb)
+        self.assertIn("last_saved_tab_urls", tb)
+        self.assertIn("last_written_tab_spaces_json", tb)
+        self.assertNotIn("canvas->sk_canvas()->restore();  // Back to DIPs", tb)
+
+    def test_smooth_tab_hover_without_per_pixel_repaints(self):
+        tsv = (REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "views" / "tabs" / "tab_style_views.cc").read_text(encoding="utf-8")
+        tab = (REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "views" / "tabs" / "tab.cc").read_text(encoding="utf-8")
+        self.assertNotIn("hover_controller_->SetLocation(location);", tsv)
+        self.assertIn("GetHoverAnimationValue()", tsv)
+        self.assertIn("lerp_argb", tsv)
+        self.assertIn("if (!IsActive() && !data().pinned)", tab)
+
+
+class TestPhase2To5SmoothnessOptimizations(unittest.TestCase):
+    def test_phase2_engine_process_and_memory_balance(self):
+        cf = (REPO_ROOT / "src" / "content" / "public" / "common" / "content_features.cc").read_text(encoding="utf-8")
+        rph = (REPO_ROOT / "src" / "content" / "browser" / "renderer_host" / "render_process_host_impl.cc").read_text(encoding="utf-8")
+        prefs = (REPO_ROOT / "src" / "components" / "performance_manager" / "user_tuning" / "prefs.cc").read_text(encoding="utf-8")
+        pol = (REPO_ROOT / "src" / "chrome" / "browser" / "performance_manager" / "policies" / "memory_saver_mode_policy.cc").read_text(encoding="utf-8")
+        ms = (REPO_ROOT / "src" / "media" / "base" / "media_switches.cc").read_text(encoding="utf-8")
+
+        self.assertIn('BASE_FEATURE(kProcessPerSiteUpToMainFrameThreshold,\n             "ProcessPerSiteUpToMainFrameThreshold",\n             base::FEATURE_DISABLED_BY_DEFAULT);', cf)
+        self.assertIn('BASE_FEATURE(kSpareRendererForSitePerProcess,\n             "SpareRendererForSitePerProcess",\n             base::FEATURE_ENABLED_BY_DEFAULT);', cf)
+        self.assertIn("kVeloxMaxRendererProcessCap = 64;", rph)
+        self.assertIn("MemorySaverModeAggressiveness::kMedium", prefs)
+        self.assertIn("base::Hours(2)", pol)
+        self.assertIn("kDocumentUserActivationRequiredPolicy", ms)
+
+    def test_phase3_scroll_physics_scrollbars_and_fast_farbling(self):
+        sc = (REPO_ROOT / "src" / "cc" / "animation" / "scroll_offset_animation_curve.cc").read_text(encoding="utf-8")
+        ntf = (REPO_ROOT / "src" / "ui" / "native_theme" / "native_theme_fluent.cc").read_text(encoding="utf-8")
+        ntw = (REPO_ROOT / "src" / "ui" / "native_theme" / "native_theme_win.cc").read_text(encoding="utf-8")
+        ec = (REPO_ROOT / "src" / "third_party" / "blink" / "renderer" / "core" / "execution_context" / "execution_context.cc").read_text(encoding="utf-8")
+        idh = (REPO_ROOT / "src" / "third_party" / "blink" / "renderer" / "platform" / "privacy_budget" / "identifiability_digest_helpers.cc").read_text(encoding="utf-8")
+
+        self.assertNotIn("std::clamp(slope * x1, 0.0, 1.0)", sc)
+        self.assertIn("const double y1 = slope * x1;", sc)
+        self.assertIn("color_utils::IsDark(track_color)", ntf)
+        self.assertIn("InForcedColorsMode()", ntw)
+        self.assertIn("kVeloxFarblingCacheSize", ec)
+        self.assertIn("kTargetMutations = 48", idh)
+
+    def test_phase4_ui_menus_and_shield_flat_set(self):
+        ti = (REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "views" / "tabs" / "tab_icon.cc").read_text(encoding="utf-8")
+        mc = (REPO_ROOT / "src" / "ui" / "views" / "controls" / "menu" / "menu_config_win.cc").read_text(encoding="utf-8")
+        sh = (REPO_ROOT / "src" / "chrome" / "common" / "velox_shield_rules.h").read_text(encoding="utf-8")
+        lb = (REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "views" / "location_bar" / "location_bar_view.cc").read_text(encoding="utf-8")
+
+        self.assertNotIn("SaveLayerAlpha(sleep_alpha)", ti)
+        self.assertIn("std::min(show_delay, 120)", mc)
+        self.assertIn("MakeFixedFlatSet<std::string_view>", sh)
+        self.assertIn("location_needed_width = unelided_omnibox_width", lb)
+
+    def test_phase5_ntp_wallpaper_blurs_and_release_gn(self):
+        ntp_html = REPO_ROOT / "src" / "chrome" / "browser" / "resources" / "new_tab_page" / "new_tab_page.html"
+        ntp_jpg = REPO_ROOT / "src" / "chrome" / "browser" / "resources" / "new_tab_page" / "icons" / "velox_dunes.jpg"
+        ntp_css = (REPO_ROOT / "src" / "chrome" / "browser" / "resources" / "new_tab_page" / "app.css").read_text(encoding="utf-8")
+        mv_css = (REPO_ROOT / "src" / "ui" / "webui" / "resources" / "cr_components" / "most_visited" / "most_visited.css").read_text(encoding="utf-8")
+        mvh = (REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "webui" / "cr_components" / "most_visited" / "most_visited_handler.cc").read_text(encoding="utf-8")
+        rel_gn = REPO_ROOT / "build" / "release_args.gn"
+
+        self.assertTrue(ntp_jpg.exists())
+        self.assertLess(ntp_html.stat().st_size, 20000)
+        self.assertNotIn("backdrop-filter:", ntp_css)
+        self.assertNotIn("backdrop-filter:", mv_css)
+        self.assertIn("kMaxVeloxTiles = 16", mvh)
+        self.assertTrue(rel_gn.exists())
+        self.assertIn("is_official_build = true", rel_gn.read_text(encoding="utf-8"))
+
+
+class TestSplitScreenFocusAndLifecycle(unittest.TestCase):
+    def test_multi_contents_view_targeted_activation_and_fullscreen(self):
+        mcv_h = (REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "views" / "frame" / "multi_contents_view.h").read_text(encoding="utf-8")
+        mcv = (REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "views" / "frame" / "multi_contents_view.cc").read_text(encoding="utf-8")
+
+        self.assertIn("pending_activation_contents_", mcv_h)
+        self.assertIn("void SetSingleWebContents(content::WebContents* web_contents);", mcv_h)
+        self.assertIn("bool is_split_ = false;", mcv_h)
+        self.assertIn("ActivateSplitWebContents(target.get())", mcv)
+        self.assertNotIn("ActivateInactiveSplitTab();", mcv)
+        self.assertIn("IsWindowFullscreenForTabOrPending()", mcv)
+        self.assertIn("left_card_->SetWebContents(remaining_active_contents);", mcv)
+
+    def test_browser_view_split_focus_and_z_order_routing(self):
+        bv = (REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "views" / "frame" / "browser_view.cc").read_text(encoding="utf-8")
+        sb = (REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "views" / "status_bubble_views.h").read_text(encoding="utf-8")
+
+        self.assertIn("void BrowserView::ActivateSplitWebContents(", bv)
+        self.assertIn("if (GetActiveWebContents() == target_contents) {", bv)
+        self.assertIn("new_contents_already_focused", bv)
+        self.assertIn("stored_is_wrong_pane", bv)
+        self.assertIn("void BrowserView::SetActiveContentsWebView(", bv)
+        self.assertIn("status_bubble_->SetBaseView(active_view);", bv)
+        self.assertIn("void SetBaseView(views::View* base_view)", sb)
+        self.assertIn("change.type() == TabStripModelChange::kMoved", bv)
+        self.assertIn("change.type() == TabStripModelChange::kReplaced", bv)
+        self.assertNotIn("multi_contents_view_->right_contents_view()->SetID(VIEW_ID_TAB_CONTAINER);", bv)
+
+    def test_tab_strip_split_invariants_and_weak_ptr_completion(self):
+        btsc = (REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "views" / "tabs" / "browser_tab_strip_controller.cc").read_text(encoding="utf-8")
+        tsm = (REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "tabs" / "tab_strip_model.cc").read_text(encoding="utf-8")
+
+        self.assertIn("base::WeakPtr<content::WebContents> first_contents", btsc)
+        self.assertIn("IsTabPinned(index - 1) == pinned", tsm)
+        self.assertIn("IsTabPinned(index + 1) == pinned", tsm)
+        self.assertIn("unsplit_partners", tsm)
+        self.assertIn("observer.OnSplitViewRemoved();", tsm)
+        self.assertGreaterEqual(tsm.count("CleanUpOrphanedSplits();"), 4)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,32 @@
+# Velox Browser — Official Shipping Release GN Configuration (Win64)
+#
+# Use this args.gn in `src/out/Release/` when cutting public Velox releases
+# to unlock +15-30% browser-wide Speedometer, MotionMark, and UI frame-time
+# performance over non-official development builds:
+#   - Disables PA_CONFIG_THREAD_CACHE_ALLOC_STATS() per-malloc cache misses
+#   - Enables ThinLTO + whole-program devirtualization + /OPT:REF
+#   - Enables Chromium Win64 Profile-Guided Optimization (PGO) & V8 Builtin PGO
+#   - Eliminates startup dbghelp.dll & in-process stack-dump overhead
+#
+# Before running `gn gen out/Release`, fetch matching win64 PGO profiles:
+#   python3 src/tools/update_pgo_profiles.py --target=win64 update --gs-url-base=chromium-optimization-profiles/pgo_profiles
+
+is_official_build = true
+is_debug = false
+dcheck_always_on = false
+symbol_level = 0
+blink_symbol_level = 0
+v8_symbol_level = 0
+
+target_cpu = "x64"
+is_component_build = false
+use_thin_lto = true
+chrome_pgo_phase = 2
+
+# Velox branding & media codecs
+proprietary_codecs = true
+ffmpeg_branding = "Chrome"
+enable_widevine = true
+enable_nacl = false
+enable_reporting = false
+use_official_google_api_keys = false

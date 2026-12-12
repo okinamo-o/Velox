@@ -27,6 +27,10 @@ CUMULATIVE_UI_PATCHES = {
     "0022-flicker-free-split-screen-and-docking-fix.patch",
     "0023-obsidian-design-spaces-menu-and-drag-to-split.patch",
     "0024-tab-close-right-selection-and-ntp-compact-redesign.patch",
+    "0024-universal-video-playback-and-media-diagnostics.patch",
+    "0026-velox-customizable-ntp-widgets-studio.patch",
+    "0027-velox-domain-keyed-fingerprint-farbling.patch",
+    "0028-velox-startup-performance-optimizations.patch",
 }
 
 def get_repo_root():
