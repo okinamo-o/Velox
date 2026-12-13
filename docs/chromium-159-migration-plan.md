@@ -35,3 +35,20 @@
    - **Stage 2:** `velox_shield`, `velox_privacy_hooks`, Blink farbling (`0027`/`0030`), `velox_memory_policy`, DNS fallback.
    - **Stage 3:** Core UI (Auto-Hide, Scroll/Color mixers, Media/Auto-PiP), Split View adaptation against M159 `MultiContentsView`, Tab Islands, Spaces (`velox_spaces_views`), NTP Widgets Studio.
 4. Proceed directly into **Phase 4** (Sandbox/SiteIsolation/SafeBrowsing/WebRTC/Privacy/Compatibility/Memory benchmarking) comparing M134 baseline vs M159 build on the same hardware before replacing `d:\Velox\src`.
+
+---
+
+## 3. Concrete M159 (`159.0.8154.59`) Checkout & API Delta Findings (2026-12-13)
+
+Checked out `https://chromium.googlesource.com/chromium/src.git` tag `159.0.8154.59` (`feb46ee808abee961e9321277b0b55697d3f8ad`) into [D:/Velox/chromium-159/src](file:///D:/Velox/chromium-159/src) on branch `velox-159-migration` (`486.6 GB` free on `D:`, `-SkipGclientSync` ready for full sync/build). Running [scripts/audit_m159_api_delta.py](file:///d:/Velox/scripts/audit_m159_api_delta.py) against the real M159 tree confirmed the following exact API shifts:
+
+| File / Area in M159 | Real Observed Delta | Concrete Migration Impact |
+|---|---|---|
+| `third_party/blink/renderer/platform/privacy_budget/identifiability_digest_helpers.cc` | **MISSING in M159** (`[MISSING]`) | Move Velox's `VeloxDeriveDomainFarblingKey` / PRNG helpers into a standalone `velox_farbling_helpers.{h,cc}` under Blink platform instead of patching `identifiability_digest_helpers.cc`. |
+| `chrome/browser/chrome_content_browser_client.cc` (`10,165` lines) | `NavigationThrottleRegistry = True` (`CreateThrottlesForNavigation` changed) | Update `VeloxShieldNavigationThrottle` registration in `CreateThrottlesForNavigation` to register via `NavigationThrottleRegistry`. |
+| `chrome/browser/ui/views/frame/multi_contents_view.h` (`362` lines) & `tab_strip_model.h` (`1,625` lines) | Native `MultiContentsView` (`ContentsContainerView`) and `TabCollection` + `SplitTabId` exist upstream | Rebase Velox Split Screen & focus enhancements cleanly onto M159's native `SplitTabId` / `ContentsContainerView` instead of maintaining conflicting M134 workarounds. |
+| `chrome/browser/resource_coordinator/tab_lifecycle_unit.cc` (`546` lines) | `TabLifecycleUnit::CanDiscard` refactored | Locate renamed discard-eligibility method (`CanDiscard` helper / `TabLifecycleUnit`) and plug in `velox::memory::IsTabProtectedFromDiscard`. |
+| `chrome/browser/resources/new_tab_page/app.ts` (`1,958` lines) | `CrLitElement = True`, `PolymerElement = False` | Adapt Velox NTP Widgets Studio template/bindings from Polymer to Lit (`CrLitElement`). |
+| `toolbar_view.cc`, `toolbar/BUILD.gn`, `get_installed_version_{win,linux}.cc`, `version_updater_basic.cc`, `version_ui.cc`, `url_loader_throttle_provider_impl.cc` | Preserved (`True`) | Ready for straightforward module port. |
+| `build/vs_toolchain.py` (`744` lines) | Supports VS `2022` + `2026` and Windows SDK `10.0.22621` | Existing host VS 2022 BuildTools & Win11 SDK 22621 remain compatible for M159. |
+

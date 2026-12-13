@@ -560,6 +560,7 @@ from test_phase1_security import (
     TestPhase1VersionAndBuildIntegrity,
 )
 from test_phase2_overlay import TestPhase2ThinOverlayArchitecture
+from test_phase5_maintenance import TestPhase5MaintenancePipeline
 
 
 class TestUniversalMediaAndHardwareCompatibility(unittest.TestCase):

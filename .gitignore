@@ -1,5 +1,7 @@
 # Chromium Source Tree & Depot Tools (Chromium upstream is fetched via gclient)
 src/
+src-*/
+chromium-159/
 .cipd/
 .gclient
 .gclient_entries
