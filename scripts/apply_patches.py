@@ -13,6 +13,7 @@ import argparse
 from pathlib import Path
 
 CUMULATIVE_UI_PATCHES = {
+    "0003-tab-discard-lifecycle-hooks.patch",
     "0004-register-velox-schemes.patch",
     "0008-velox-shield-ad-tracker-blocking-and-fingerprint-randomization.patch",
     "0010-velox-new-tab-page-branding.patch",
@@ -35,6 +36,7 @@ CUMULATIVE_UI_PATCHES = {
     "0029-velox-phase1-frame-autohide-mpo-and-ui-smoothness.patch",
     "0030-velox-phases2-5-engine-scroll-farbling-ui-and-ntp-smoothness.patch",
     "0031-velox-phase1-security-version-and-updater-hardening.patch",
+    "0032-velox-phase2-thin-overlay-modularization.patch",
 }
 
 def get_repo_root():

@@ -255,7 +255,7 @@ class TestPatchesRegistry(unittest.TestCase):
         self.assertIn("transientError", ntp_ts.read_text(encoding="utf-8"))
 
     def test_spaces_new_tab_isolation_and_session_restore_scoping(self):
-        toolbar_cc = REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "views" / "toolbar" / "toolbar_view.cc"
+        toolbar_cc = REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "views" / "toolbar" / "velox" / "velox_spaces_views.cc"
         tab_strip_cc = REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "views" / "tabs" / "tab_strip.cc"
         patch_0023 = REPO_ROOT / "patches" / "0023-obsidian-design-spaces-menu-and-drag-to-split.patch"
 
@@ -282,7 +282,7 @@ class TestPatchesRegistry(unittest.TestCase):
         plugins_cc = REPO_ROOT / "src" / "third_party" / "blink" / "renderer" / "modules" / "plugins" / "dom_plugin_array.cc"
         patch_0027 = REPO_ROOT / "patches" / "0027-velox-domain-keyed-fingerprint-farbling.patch"
 
-        chrome_cbc = REPO_ROOT / "src" / "chrome" / "browser" / "chrome_content_browser_client.cc"
+        chrome_cbc = REPO_ROOT / "src" / "chrome" / "browser" / "velox" / "privacy" / "velox_privacy_hooks.cc"
         ua_utils = REPO_ROOT / "src" / "components" / "embedder_support" / "user_agent_utils.cc"
 
         self.assertIn("velox-farbling-seed", rph_cc.read_text(encoding="utf-8"))
@@ -303,7 +303,7 @@ class TestPatchesRegistry(unittest.TestCase):
         self.assertTrue(patch_0027.exists())
 
     def test_velox_startup_performance_optimizations(self):
-        toolbar_cc = REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "views" / "toolbar" / "toolbar_view.cc"
+        toolbar_cc = REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "views" / "toolbar" / "velox" / "velox_spaces_views.cc"
         delegate_cc = REPO_ROOT / "src" / "chrome" / "browser" / "sessions" / "session_restore_delegate.cc"
         poller_cc = REPO_ROOT / "src" / "chrome" / "browser" / "upgrade_detector" / "installed_version_poller.cc"
         ver_win_cc = REPO_ROOT / "src" / "chrome" / "browser" / "upgrade_detector" / "get_installed_version_win.cc"
@@ -393,6 +393,7 @@ class TestPatchesRegistry(unittest.TestCase):
         # Patches that represent standalone modifications or the terminal state of modified files
         # must reverse cleanly with exit code 0 directly against the working tree.
         cumulative_ui_stack = {
+            "0003-tab-discard-lifecycle-hooks.patch",
             "0004-register-velox-schemes.patch",
             "0008-velox-shield-ad-tracker-blocking-and-fingerprint-randomization.patch",
             "0010-velox-new-tab-page-branding.patch",
@@ -414,6 +415,7 @@ class TestPatchesRegistry(unittest.TestCase):
             "0028-velox-startup-performance-optimizations.patch",
             "0029-velox-phase1-frame-autohide-mpo-and-ui-smoothness.patch",
             "0030-velox-phases2-5-engine-scroll-farbling-ui-and-ntp-smoothness.patch",
+            "0031-velox-phase1-security-version-and-updater-hardening.patch",
         }
 
         for p in sorted(patches_dir.glob("*.patch")):
@@ -557,6 +559,7 @@ from test_phase1_security import (
     TestPhase1UpdaterHardening,
     TestPhase1VersionAndBuildIntegrity,
 )
+from test_phase2_overlay import TestPhase2ThinOverlayArchitecture
 
 
 class TestUniversalMediaAndHardwareCompatibility(unittest.TestCase):
@@ -697,7 +700,7 @@ class TestPhase1SmoothnessOptimizations(unittest.TestCase):
         self.assertIn("BrowserFrameViewWin::GetCaptionButtonsView()", bfw)
 
     def test_async_debounced_spaces_io_and_canvas_balance(self):
-        tb = (REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "views" / "toolbar" / "toolbar_view.cc").read_text(encoding="utf-8")
+        tb = (REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "views" / "toolbar" / "velox" / "velox_spaces_views.cc").read_text(encoding="utf-8")
         self.assertIn("GetVeloxIoTaskRunner", tb)
         self.assertIn("TaskShutdownBehavior::BLOCK_SHUTDOWN", tb)
         self.assertIn("save_debounce_timer", tb)
@@ -746,7 +749,7 @@ class TestPhase2To5SmoothnessOptimizations(unittest.TestCase):
     def test_phase4_ui_menus_and_shield_flat_set(self):
         ti = (REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "views" / "tabs" / "tab_icon.cc").read_text(encoding="utf-8")
         mc = (REPO_ROOT / "src" / "ui" / "views" / "controls" / "menu" / "menu_config_win.cc").read_text(encoding="utf-8")
-        sh = (REPO_ROOT / "src" / "chrome" / "common" / "velox_shield_rules.h").read_text(encoding="utf-8")
+        sh = (REPO_ROOT / "src" / "chrome" / "common" / "velox" / "shield" / "velox_shield_rules.cc").read_text(encoding="utf-8")
         lb = (REPO_ROOT / "src" / "chrome" / "browser" / "ui" / "views" / "location_bar" / "location_bar_view.cc").read_text(encoding="utf-8")
 
         self.assertNotIn("SaveLayerAlpha(sleep_alpha)", ti)

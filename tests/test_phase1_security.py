@@ -239,7 +239,8 @@ class TestPhase1UpdaterHardening(unittest.TestCase):
             / "ui"
             / "views"
             / "toolbar"
-            / "toolbar_view.cc"
+            / "velox"
+            / "velox_update_views.cc"
         ).read_text(encoding="utf-8")
         perf_cc = (
             REPO_ROOT
