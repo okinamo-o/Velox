@@ -1,25 +1,166 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# ⚡ VELOX BROWSER - Linux Quick-Start, Auto-Updater & Build Helper
+# VELOX BROWSER - Linux Verified Installer, Updater & Build Helper
 # https://github.com/okinamo-o/Velox
 # ==============================================================================
-set -e
+set -euo pipefail
 
 CYAN='\033[0;36m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
 RED='\033[0;31m'
-NC='\033[0m' # No Color
+NC='\033[0m'
 
-echo -e "${CYAN}====================================================${NC}"
-echo -e "${CYAN}          ⚡ VELOX BROWSER FOR LINUX               ${NC}"
-echo -e "${CYAN}====================================================${NC}"
+# Exact RSA-2048 SubjectPublicKeyInfo PEM corresponding to
+# kVeloxManifestPublicKeyInfoHex in velox_update_policy.h.
+VELOX_MANIFEST_PUBLIC_KEY_PEM=$(cat <<'EOF'
+-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAv97NAXFLz2hasDgdzhhA
+CRrmXWl34agyjgt/9P3A1JWEMC6RgoFuUrRIESKV/QAu2NGdO8dCS2y0Hnu7ZDBw
+PIKd6hhWOywZMmUF4vpxir4JlPF8X7Y0WQ5UkOfWQ3NCHO5qrWYbMfTdVloB+9UP
+9DHBk8lYle/MD3P35L+JMu1Emvd6ZeJOycuyOY8JUBBBiYmZ8HcyJHQHkdt9LncQ
+4iFvaSxQT45Kw3cFNCrunikY28g//pVGD2i1L1CknYLkoT7sg9M9TcoX/g+0iPUd
+XwRJiAs0spt/pfVZpMnF7MjbWMt7XSR+iwp4WWy/BhxAe7VXJlSAr4b+ODbPPaVH
+hQIDAQAB
+-----END PUBLIC KEY-----
+EOF
+)
+
+require_tools() {
+    local missing=()
+    for cmd in python3 openssl curl; do
+        if ! command -v "$cmd" >/dev/null 2>&1; then
+            missing+=("$cmd")
+        fi
+    done
+    if [ "${#missing[@]}" -gt 0 ]; then
+        echo -e "${RED}[!] Missing required verification tools: ${missing[*]}${NC}" >&2
+        exit 1
+    fi
+}
+
+# Cryptographically verify a Velox version.json manifest for a target artifact
+# ('portable' or 'installer') and print tab-separated verified metadata:
+#   velox_version <TAB> chromium_version <TAB> download_url <TAB> sha256
+verify_manifest_file() {
+    local manifest_path="$1"
+    local artifact_type="${2:-portable}"
+    require_tools
+
+    local tmp_dir
+    tmp_dir=$(mktemp -d)
+    trap 'rm -rf "$tmp_dir"' RETURN
+
+    local pub_pem="$tmp_dir/velox_pub.pem"
+    local payload_file="$tmp_dir/payload.txt"
+    local sig_bin="$tmp_dir/signature.bin"
+    printf '%s\n' "$VELOX_MANIFEST_PUBLIC_KEY_PEM" > "$pub_pem"
+
+    local parsed
+    parsed=$(python3 - "$manifest_path" "$artifact_type" "$payload_file" "$sig_bin" <<'PY'
+import base64
+import json
+import re
+import sys
+
+manifest_path, artifact_type, payload_file, sig_bin = sys.argv[1:5]
+with open(manifest_path, "r", encoding="utf-8") as f:
+    data = json.load(f)
+
+schema_version = int(data.get("schema_version", 1))
+artifact = data.get(artifact_type)
+if not isinstance(artifact, dict):
+    raise SystemExit(f"SECURITY ERROR: Missing '{artifact_type}' section in manifest.")
+
+download_url = str(artifact.get("download_url", ""))
+sha256 = str(artifact.get("sha256", ""))
+sig_b64 = str(artifact.get("signature") or (data.get("signature", "") if schema_version < 2 and artifact_type == "installer" else ""))
+
+prefix = "https://github.com/okinamo-o/Velox/releases/download/"
+if not download_url.startswith(prefix) or ".." in download_url or any(c in download_url for c in ("@", "\\", "?", "#")) or any(ord(c) <= 0x20 for c in download_url):
+    raise SystemExit(f"SECURITY ERROR: Untrusted download URL: {download_url}")
+if not re.fullmatch(r"[0-9a-fA-F]{64}", sha256):
+    raise SystemExit("SECURITY ERROR: Missing or malformed 64-char SHA-256 hash.")
+if len(sig_b64) != 344:
+    raise SystemExit("SECURITY ERROR: Missing or invalid RSA-2048 signature.")
+
+if schema_version >= 2:
+    velox_ver = str(data.get("velox_version", ""))
+    cr_ver = str(data.get("chromium_version", ""))
+    if not velox_ver or not cr_ver:
+        raise SystemExit("SECURITY ERROR: Manifest v2 missing velox_version or chromium_version.")
+    payload = f"v2|{velox_ver}|{cr_ver}|{artifact_type}|{download_url}|{sha256}"
+else:
+    if artifact_type != "installer":
+        raise SystemExit("SECURITY ERROR: Schema v1 manifests do not sign portable artifacts.")
+    velox_ver = str(data.get("version", ""))
+    cr_ver = velox_ver
+    if not velox_ver:
+        raise SystemExit("SECURITY ERROR: Manifest missing version.")
+    payload = f"{velox_ver}|{download_url}|{sha256}"
+
+sig_bytes = base64.b64decode(sig_b64, validate=True)
+if len(sig_bytes) != 256:
+    raise SystemExit("SECURITY ERROR: Decoded signature is not 256 bytes.")
+
+with open(payload_file, "wb") as pf:
+    pf.write(payload.encode("utf-8"))
+with open(sig_bin, "wb") as sf:
+    sf.write(sig_bytes)
+
+print(f"{velox_ver}\t{cr_ver}\t{download_url}\t{sha256}")
+PY
+)
+
+    if ! openssl dgst -sha256 -verify "$pub_pem" -signature "$sig_bin" "$payload_file" >/dev/null 2>&1; then
+        echo -e "${RED}[!] SECURITY ERROR: Manifest RSA-2048 signature verification FAILED.${NC}" >&2
+        return 1
+    fi
+
+    printf '%s\n' "$parsed"
+}
+
+verify_and_extract_zip() {
+    local zip_path="$1"
+    local expected_sha="$2"
+    local dest_dir="$3"
+    python3 - "$zip_path" "$expected_sha" "$dest_dir" <<'PY'
+import hashlib
+import os
+import sys
+import zipfile
+
+zip_path, expected_sha, dest_dir = sys.argv[1:4]
+h = hashlib.sha256()
+with open(zip_path, "rb") as f:
+    for chunk in iter(lambda: f.read(65536), b""):
+        h.update(chunk)
+actual = h.hexdigest().lower()
+if actual != expected_sha.lower():
+    raise SystemExit(f"SECURITY ERROR: SHA-256 mismatch! expected={expected_sha} actual={actual}")
+
+real_dest = os.path.realpath(dest_dir)
+with zipfile.ZipFile(zip_path, "r") as zf:
+    for member in zf.infolist():
+        rel = member.filename
+        if os.path.isabs(rel) or rel.startswith("/") or ".." in rel.replace("\\", "/").split("/"):
+            raise SystemExit(f"SECURITY ERROR: Unsafe archive member path: {rel}")
+        out_path = os.path.realpath(os.path.join(real_dest, rel))
+        if out_path != real_dest and not out_path.startswith(real_dest + os.sep):
+            raise SystemExit(f"SECURITY ERROR: Archive path traversal blocked: {rel}")
+    zf.extractall(real_dest)
+print(f"Verified SHA-256 ({actual}) and extracted cleanly.")
+PY
+}
 
 show_menu() {
+    echo -e "${CYAN}====================================================${NC}"
+    echo -e "${CYAN}          VELOX BROWSER FOR LINUX (VERIFIED)        ${NC}"
+    echo -e "${CYAN}====================================================${NC}"
     echo -e "Please select an option:"
-    echo -e "  ${GREEN}1)${NC} Install / Update Velox via Wine / Proton (Instant, No Compile Required)"
-    echo -e "  ${GREEN}2)${NC} Check & Apply Latest Velox Update In-Place (Preserves Tabs & Profile)"
-    echo -e "  ${GREEN}3)${NC} Build Native Linux Velox from Source (Requires ~80GB & C++ tools)"
+    echo -e "  ${GREEN}1)${NC} Install / Update Verified Velox Portable via Wine"
+    echo -e "  ${GREEN}2)${NC} Check & Apply Latest Verified Velox Update"
+    echo -e "  ${GREEN}3)${NC} Build Native Linux Velox from Source"
     echo -e "  ${GREEN}4)${NC} Create Desktop Launcher (.desktop) for Velox"
     echo -e "  ${GREEN}5)${NC} Exit"
     echo ""
@@ -35,40 +176,40 @@ show_menu() {
 }
 
 install_wine_runner() {
-    echo -e "\n${YELLOW}[*] Checking for Wine / Bottles...${NC}"
-    if ! command -v wine &> /dev/null; then
-        echo -e "${RED}[!] Wine is not installed.${NC}"
-        echo "Please install wine first:"
-        echo "  Ubuntu/Debian/Zorin OS: sudo apt update && sudo apt install -y wine curl unzip"
-        echo "  Arch Linux:             sudo pacman -S wine curl unzip"
-        echo "  Fedora:                 sudo dnf install wine curl unzip"
+    require_tools
+    if ! command -v wine >/dev/null 2>&1; then
+        echo -e "${RED}[!] Wine is not installed.${NC}" >&2
         exit 1
     fi
 
-    INSTALL_DIR="$HOME/.local/share/velox"
-    mkdir -p "$INSTALL_DIR"
+    local install_dir="$HOME/.local/share/velox"
+    mkdir -p "$install_dir"
 
-    echo -e "${GREEN}[*] Fetching latest Velox release info from GitHub...${NC}"
-    LATEST_JSON=$(curl -fsSL "https://raw.githubusercontent.com/okinamo-o/Velox/main/dist/version.json?t=$(date +%s)")
-    DOWNLOAD_URL=$(echo "$LATEST_JSON" | grep -o 'https://[^"]*Portable-x64.zip' | head -n 1)
-    VERSION=$(echo "$LATEST_JSON" | grep -o '"version": *"[^"]*"' | head -n 1 | cut -d '"' -f 4)
+    local work_dir
+    work_dir=$(mktemp -d)
+    trap 'rm -rf "$work_dir"' RETURN
 
-    if [ -z "$DOWNLOAD_URL" ]; then
-        DOWNLOAD_URL="https://github.com/okinamo-o/Velox/releases/latest/download/VeloxSetup.exe"
-        echo -e "${YELLOW}[*] Downloading Velox installer...${NC}"
-        curl -fL "$DOWNLOAD_URL" -o "$INSTALL_DIR/VeloxSetup.exe"
-        echo -e "${GREEN}[*] Launching installer with Wine...${NC}"
-        wine "$INSTALL_DIR/VeloxSetup.exe"
-    else
-        echo -e "${GREEN}[*] Downloading Velox v$VERSION Portable...${NC}"
-        curl -fL "$DOWNLOAD_URL" -o "$INSTALL_DIR/velox-portable.zip"
-        echo -e "${GREEN}[*] Extracting Velox v$VERSION...${NC}"
-        unzip -q -o "$INSTALL_DIR/velox-portable.zip" -d "$INSTALL_DIR"
-        rm -f "$INSTALL_DIR/velox-portable.zip"
-        echo "$VERSION" > "$INSTALL_DIR/VERSION"
+    local manifest_file="$work_dir/version.json"
+    echo -e "${GREEN}[*] Fetching and verifying signed Velox manifest...${NC}"
+    curl --proto '=https' --tlsv1.2 -fsSL \
+        "https://raw.githubusercontent.com/okinamo-o/Velox/main/dist/version.json?t=$(date +%s)" \
+        -o "$manifest_file"
 
-        # Create runner script that also syncs any staged in-app updates
-        cat << 'EOF' > "$INSTALL_DIR/velox"
+    local verified
+    verified=$(verify_manifest_file "$manifest_file" "portable")
+    local velox_ver cr_ver download_url expected_sha
+    IFS=$'\t' read -r velox_ver cr_ver download_url expected_sha <<<"$verified"
+
+    local archive_path="$work_dir/velox-portable.zip"
+    echo -e "${GREEN}[*] Downloading Velox v$velox_ver (Chromium $cr_ver)...${NC}"
+    curl --proto '=https' --tlsv1.2 -fsSL "$download_url" -o "$archive_path"
+
+    echo -e "${GREEN}[*] Verifying SHA-256 and extracting safely...${NC}"
+    verify_and_extract_zip "$archive_path" "$expected_sha" "$install_dir"
+    printf '%s\n' "$velox_ver" > "$install_dir/VERSION"
+    printf '%s\n' "$cr_ver" > "$install_dir/CHROMIUM_VERSION"
+
+    cat << 'EOF' > "$install_dir/velox"
 #!/usr/bin/env bash
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export WINEPREFIX="$HOME/.local/share/velox/wineprefix"
@@ -81,97 +222,64 @@ else
     exec wine "$SCRIPT_DIR/chrome.exe" "$@"
 fi
 EOF
-        chmod +x "$INSTALL_DIR/velox"
-        
-        # Link to ~/.local/bin
-        mkdir -p "$HOME/.local/bin"
-        ln -sf "$INSTALL_DIR/velox" "$HOME/.local/bin/velox"
-
-        create_desktop_entry
-        echo -e "\n${GREEN}[✓] Velox v$VERSION installed successfully! Launch it with 'velox' or from your application menu.${NC}"
-    fi
+    chmod +x "$install_dir/velox"
+    mkdir -p "$HOME/.local/bin"
+    ln -sf "$install_dir/velox" "$HOME/.local/bin/velox"
+    create_desktop_entry
+    echo -e "${GREEN}[OK] Verified Velox v$velox_ver (Chromium $cr_ver) installed.${NC}"
 }
 
 update_velox_linux() {
-    INSTALL_DIR="$HOME/.local/share/velox"
-    mkdir -p "$INSTALL_DIR"
-    LOCAL_VER="none"
-    if [ -f "$INSTALL_DIR/VERSION" ]; then
-        LOCAL_VER=$(cat "$INSTALL_DIR/VERSION" | tr -d '[:space:]')
+    local install_dir="$HOME/.local/share/velox"
+    local local_ver="none"
+    if [ -f "$install_dir/VERSION" ]; then
+        local_ver=$(tr -d '[:space:]' < "$install_dir/VERSION")
     fi
-
-    echo -e "${GREEN}[*] Checking GitHub for Velox updates (Installed: $LOCAL_VER)...${NC}"
-    LATEST_JSON=$(curl -fsSL "https://raw.githubusercontent.com/okinamo-o/Velox/main/dist/version.json?t=$(date +%s)")
-    VERSION=$(echo "$LATEST_JSON" | grep -o '"version": *"[^"]*"' | head -n 1 | cut -d '"' -f 4)
-    echo -e "${CYAN}[*] Latest Remote Version: v$VERSION${NC}"
-
+    echo -e "${GREEN}[*] Local Velox version: $local_ver${NC}"
     install_wine_runner
 }
 
 create_desktop_entry() {
-    DESKTOP_DIR="$HOME/.local/share/applications"
-    mkdir -p "$DESKTOP_DIR"
-
-    # Download icon if available
-    ICON_PATH="$HOME/.local/share/velox/velox.png"
-    if [ ! -f "$ICON_PATH" ]; then
-        curl -sSL "https://raw.githubusercontent.com/okinamo-o/Velox/main/branding/assets/velox_logo_512.png" -o "$ICON_PATH" 2>/dev/null || true
-    fi
-
-    cat << EOF > "$DESKTOP_DIR/velox.desktop"
+    local desktop_dir="$HOME/.local/share/applications"
+    mkdir -p "$desktop_dir"
+    local icon_path="$HOME/.local/share/velox/velox.png"
+    cat << EOF > "$desktop_dir/velox.desktop"
 [Desktop Entry]
 Name=Velox Browser
 Comment=The Ultra-Fast, Shielded Web Browser
 Exec=$HOME/.local/bin/velox %U
-Icon=$ICON_PATH
+Icon=$icon_path
 Terminal=false
 Type=Application
 Categories=Network;WebBrowser;
 MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
 StartupWMClass=velox.exe
 EOF
-
-    chmod +x "$DESKTOP_DIR/velox.desktop"
-    echo -e "${GREEN}[✓] Desktop entry created at $DESKTOP_DIR/velox.desktop${NC}"
+    chmod +x "$desktop_dir/velox.desktop"
 }
 
 build_native_linux() {
-    echo -e "\n${CYAN}====================================================${NC}"
-    echo -e "${CYAN}     NATIVE LINUX BUILD FROM SOURCE GUIDE          ${NC}"
-    echo -e "${CYAN}====================================================${NC}"
-    echo -e "To compile native Velox on Linux, follow these steps:"
-    echo ""
-    echo -e "${YELLOW}1. Install system prerequisites (Ubuntu/Debian/Zorin OS):${NC}"
-    echo "   sudo apt update && sudo apt install -y git python3 curl build-essential lsb-release"
-    echo ""
-    echo -e "${YELLOW}2. Install Google depot_tools:${NC}"
-    echo "   git clone https://chromium.googlesource.com/chromium/tools/depot_tools.git ~/depot_tools"
-    echo "   export PATH=\"\$HOME/depot_tools:\$PATH\""
-    echo ""
-    echo -e "${YELLOW}3. Fetch Chromium 134 source code:${NC}"
-    echo "   mkdir -p ~/velox-build && cd ~/velox-build"
-    echo "   fetch --nohooks chromium"
-    echo "   cd src && git checkout -b velox-134 refs/tags/134.0.6998.182"
-    echo "   gclient sync -D"
-    echo ""
-    echo -e "${YELLOW}4. Clone Velox patches and apply them:${NC}"
-    echo "   git clone https://github.com/okinamo-o/Velox.git ~/Velox"
-    echo "   for p in ~/Velox/patches/*.patch; do patch -p1 -N < \"\$p\" || true; done"
-    echo ""
-    echo -e "${YELLOW}5. Configure GN args & Compile:${NC}"
-    echo "   gn gen out/Release --args='is_debug=false is_component_build=false is_official_build=true symbol_level=0'"
-    echo "   autoninja -C out/Release chrome"
-    echo ""
-    echo -e "${GREEN}[*] For full documentation, visit: https://github.com/okinamo-o/Velox${NC}"
+    echo -e "${CYAN}See docs/build.md and out/TestLinux/args.gn for source build instructions.${NC}"
 }
 
-# If script run with flags
-if [ "$1" == "--wine" ] || [ "$1" == "-w" ]; then
-    install_wine_runner
-elif [ "$1" == "--update" ] || [ "$1" == "-u" ]; then
-    update_velox_linux
-elif [ "$1" == "--build" ] || [ "$1" == "-b" ]; then
-    build_native_linux
-else
-    show_menu
-fi
+case "${1:-}" in
+    --verify-manifest)
+        if [ $# -lt 2 ]; then
+            echo "Usage: $0 --verify-manifest <manifest_json> [portable|installer]" >&2
+            exit 2
+        fi
+        verify_manifest_file "$2" "${3:-portable}"
+        ;;
+    --wine|-w)
+        install_wine_runner
+        ;;
+    --update|-u)
+        update_velox_linux
+        ;;
+    --build|-b)
+        build_native_linux
+        ;;
+    *)
+        show_menu
+        ;;
+esac

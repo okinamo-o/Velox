@@ -397,6 +397,7 @@ class TestPatchesRegistry(unittest.TestCase):
             "0008-velox-shield-ad-tracker-blocking-and-fingerprint-randomization.patch",
             "0010-velox-new-tab-page-branding.patch",
             "0011-ram-optimization-memory-saver-and-lifecycle-tuning.patch",
+            "0013-privacy-search-defaults-and-clean-about-status.patch",
             "0014-velox-welcome-tour-and-onboarding-experience.patch",
             "0016-velox-tab-islands-glowing-ui-and-update-detector.patch",
             "0017-fix-incognito-teardown-and-observer-lifecycle.patch",
@@ -411,6 +412,8 @@ class TestPatchesRegistry(unittest.TestCase):
             "0026-velox-customizable-ntp-widgets-studio.patch",
             "0027-velox-domain-keyed-fingerprint-farbling.patch",
             "0028-velox-startup-performance-optimizations.patch",
+            "0029-velox-phase1-frame-autohide-mpo-and-ui-smoothness.patch",
+            "0030-velox-phases2-5-engine-scroll-farbling-ui-and-ntp-smoothness.patch",
         }
 
         for p in sorted(patches_dir.glob("*.patch")):
@@ -546,10 +549,14 @@ class TestCodeSigningPipeline(unittest.TestCase):
         self.assertEqual(signtool.name.lower(), "signtool.exe")
 
 
-# Import AutoUpdater and Widevine test suites
+# Import AutoUpdater, Widevine, and Phase 1 Security test suites
 sys.path.insert(0, str(REPO_ROOT / "tests"))
 from test_auto_updater import TestAutoUpdater
 from test_widevine import TestWidevineArchitecture
+from test_phase1_security import (
+    TestPhase1UpdaterHardening,
+    TestPhase1VersionAndBuildIntegrity,
+)
 
 
 class TestUniversalMediaAndHardwareCompatibility(unittest.TestCase):

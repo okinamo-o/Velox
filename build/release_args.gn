@@ -12,6 +12,7 @@
 #   python3 src/tools/update_pgo_profiles.py --target=win64 update --gs-url-base=chromium-optimization-profiles/pgo_profiles
 
 is_official_build = true
+use_dummy_lastchange = false
 is_debug = false
 dcheck_always_on = false
 symbol_level = 0

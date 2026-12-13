@@ -1,0 +1,3051 @@
+diff --git a/chrome/VERSION b/chrome/VERSION
+--- a/chrome/VERSION
++++ b/chrome/VERSION
+@@ -1,4 +1,4 @@
+ MAJOR=134
+ MINOR=0
+ BUILD=6998
+-PATCH=188
++PATCH=178
+diff --git a/chrome/common/BUILD.gn b/chrome/common/BUILD.gn
+--- a/chrome/common/BUILD.gn
++++ b/chrome/common/BUILD.gn
+@@ -556,6 +556,19 @@
+   ]
+ }
+ 
++source_set("velox_version_info") {
++  sources = [
++    "velox/velox_build_metadata.h",
++    "velox/velox_version_info.cc",
++    "velox/velox_version_info.h",
++  ]
++  configs += [ "//build/config/compiler:wexit_time_destructors" ]
++  public_deps = [
++    "//base",
++    "//components/version_info",
++  ]
++}
++
+ static_library("constants") {
+   sources = [
+     "chrome_paths.cc",
+@@ -572,6 +585,7 @@
+     ":buildflags",
+     ":chrome_features",
+     ":non_code_constants",
++    ":velox_version_info",
+     "//components/compose:buildflags",
+     "//components/signin/public/base:signin_buildflags",
+     "//content/public/common:buildflags",
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -4506,6 +4506,8 @@
+         "signin/signin_manager_factory.h",
+         "upgrade_detector/get_installed_version.cc",
+         "upgrade_detector/get_installed_version.h",
++        "velox/updates/velox_update_policy.cc",
++        "velox/updates/velox_update_policy.h",
+         "upgrade_detector/installed_version_monitor.h",
+         "upgrade_detector/installed_version_poller.cc",
+         "upgrade_detector/installed_version_poller.h",
+diff --git a/chrome/browser/ui/webui/version/version_ui.cc b/chrome/browser/ui/webui/version/version_ui.cc
+--- a/chrome/browser/ui/webui/version/version_ui.cc
++++ b/chrome/browser/ui/webui/version/version_ui.cc
+@@ -21,6 +21,7 @@
+ #include "chrome/browser/ui/webui/version/version_handler.h"
+ #include "chrome/common/channel_info.h"
+ #include "chrome/common/url_constants.h"
++#include "chrome/common/velox/velox_version_info.h"
+ #include "chrome/grit/branded_strings.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "components/embedder_support/user_agent_utils.h"
+@@ -211,7 +212,7 @@
+ 
+   // Data strings.
+   html_source->AddString(version_ui::kVersion,
+-                         std::string(version_info::GetVersionNumber()));
++                         velox::GetVeloxAnnotatedVersion());
+ 
+   html_source->AddString(version_ui::kVersionModifier, GetProductModifier());
+ 
+@@ -222,8 +223,7 @@
+       base::i18n::MessageFormatter::FormatWithNumberedArgs(
+           l10n_util::GetStringUTF16(IDS_ABOUT_VERSION_COPYRIGHT),
+           base::Time::Now()));
+-  html_source->AddString(version_ui::kCL,
+-                         std::string(version_info::GetLastChange()));
++  html_source->AddString(version_ui::kCL, velox::GetVeloxBuildRevision());
+   html_source->AddString(version_ui::kUserAgent,
+                          embedder_support::GetUserAgent());
+   // Note that the executable path and profile path are retrieved asynchronously
+@@ -301,7 +301,7 @@
+ std::u16string VersionUI::GetAnnotatedVersionStringForUi() {
+   return l10n_util::GetStringFUTF16(
+       IDS_SETTINGS_ABOUT_PAGE_BROWSER_VERSION,
+-      base::UTF8ToUTF16(version_info::GetVersionNumber()),
++      base::UTF8ToUTF16(velox::GetVeloxAnnotatedVersion()),
+       l10n_util::GetStringUTF16(version_info::IsOfficialBuild()
+                                     ? IDS_VERSION_UI_OFFICIAL
+                                     : IDS_VERSION_UI_UNOFFICIAL),
+diff --git a/chrome/browser/ui/webui/velox/velox_performance_ui.cc b/chrome/browser/ui/webui/velox/velox_performance_ui.cc
+--- a/chrome/browser/ui/webui/velox/velox_performance_ui.cc
++++ b/chrome/browser/ui/webui/velox/velox_performance_ui.cc
+@@ -11,6 +11,8 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "base/base_paths.h"
++#include "base/command_line.h"
+ #include "base/cpu.h"
+ #include "base/feature_list.h"
+ #include "base/memory/raw_ptr.h"
+@@ -21,15 +23,19 @@
+ #include "base/system/sys_info.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/common/velox/velox_version_info.h"
+ #include "chrome/common/webui_url_constants.h"
++#include "components/version_info/version_info.h"
+ #include "content/public/browser/browser_context.h"
+ #include "content/public/browser/browser_thread.h"
+ #include "content/public/browser/gpu_data_manager.h"
+ #include "content/public/browser/render_process_host.h"
++#include "content/public/browser/site_isolation_policy.h"
+ #include "content/public/browser/url_data_source.h"
+ #include "content/public/browser/web_contents.h"
+ #include "content/public/browser/web_ui.h"
+ #include "content/public/common/url_constants.h"
++#include "sandbox/policy/switches.h"
+ #include "gpu/config/gpu_feature_info.h"
+ #include "gpu/config/gpu_feature_type.h"
+ #include "gpu/config/gpu_info.h"
+@@ -73,6 +79,17 @@
+     int num_procs = base::SysInfo::NumberOfProcessors();
+     std::string os_name = base::SysInfo::OperatingSystemName();
+     std::string os_version = base::SysInfo::OperatingSystemVersion();
++    const bool strict_site_isolation =
++        content::SiteIsolationPolicy::UseDedicatedProcessesForAllSites();
++    const bool sandbox_enabled =
++        !base::CommandLine::ForCurrentProcess()->HasSwitch(
++            sandbox::policy::switches::kNoSandbox);
++    const bool gpu_sandboxed =
++        content::GpuDataManager::GetInstance()->GetGPUInfo().sandboxed;
++    const std::string velox_version = velox::GetVeloxAnnotatedVersion();
++    const std::string velox_revision = velox::GetVeloxBuildRevision();
++    const std::string build_kind =
++        version_info::IsOfficialBuild() ? "Official Build" : "Developer Build";
+ 
+     std::ostringstream ss;
+     ss << "<!DOCTYPE html>\n<html><head><meta charset='utf-8'>\n";
+@@ -103,9 +120,14 @@
+     ss << "<div class='header'>\n";
+     ss << "  <div class='brand'>\n";
+     ss << "    <div class='logo'>VELOX</div>\n";
+-    ss << "    <div class='subtitle'>Resource Performance Center &amp; Architecture Telemetry</div>\n";
++    ss << "    <div class='subtitle'>Resource Performance Center &amp; Architecture Telemetry &bull; "
++       << base::EscapeForHTML(velox_version) << " ["
++       << base::EscapeForHTML(build_kind) << "]</div>\n";
+     ss << "  </div>\n";
+-    ss << "  <div><span class='badge badge-success'>ORIGIN ISOLATION ACTIVE</span></div>\n";
++    ss << "  <div><span class='badge "
++       << (strict_site_isolation ? "badge-success'>SITE ISOLATION ACTIVE"
++                                 : "badge-warning'>SITE ISOLATION REDUCED")
++       << "</span></div>\n";
+     ss << "</div>\n";
+ 
+     ss << "<div class='grid'>\n";
+@@ -126,8 +148,17 @@
+     // Sandbox & Security Card
+     ss << "  <div class='card'>\n";
+     ss << "    <div class='card-title'>Security &amp; Isolation Model</div>\n";
+-    ss << "    <div class='stat-val' style='font-size:20px;color:#38bdf8;'>Win32k Lockdown + AppContainer</div>\n";
+-    ss << "    <div class='stat-desc'>Strict Site Isolation &amp; Process Locking Enforced</div>\n";
++    ss << "    <div class='stat-val' style='font-size:18px;color:"
++       << (sandbox_enabled ? "#38bdf8" : "#fbbf24") << ";'>"
++       << (sandbox_enabled ? "Renderer Sandbox Enabled"
++                           : "WARNING: Sandbox Disabled")
++       << " | "
++       << (gpu_sandboxed ? "GPU Sandboxed" : "GPU Unsandboxed / Pending")
++       << "</div>\n";
++    ss << "    <div class='stat-desc'>Site Isolation: "
++       << (strict_site_isolation ? "Strict (Dedicated Process)" : "Reduced")
++       << " &bull; Rev: <code>" << base::EscapeForHTML(velox_revision)
++       << "</code></div>\n";
+     ss << "  </div>\n";
+     ss << "</div>\n";
+ 
+diff --git a/chrome/browser/upgrade_detector/get_installed_version.h b/chrome/browser/upgrade_detector/get_installed_version.h
+--- a/chrome/browser/upgrade_detector/get_installed_version.h
++++ b/chrome/browser/upgrade_detector/get_installed_version.h
+@@ -9,6 +9,7 @@
+ 
+ #include "base/functional/callback_forward.h"
+ #include "base/version.h"
++#include "chrome/browser/velox/updates/velox_update_policy.h"
+ 
+ struct InstalledAndCriticalVersion {
+   explicit InstalledAndCriticalVersion(base::Version the_installed_version);
+@@ -39,10 +40,13 @@
+ // the thread on which it runs.
+ void GetInstalledVersion(InstalledVersionCallback callback);
+ 
+-// Velox: Helpers to check whether the user-requested update has finished
+-// staging the new version binaries on disk so Relaunch can proceed.
++// Velox: Helpers to inspect verified update state and trigger user-consented
++// installation or on-demand status checks.
+ bool IsVeloxUpdateStaged();
+ bool IsVeloxUpdateInstalling();
+ void TriggerVeloxUpdateInstallIfNeeded();
++velox::updates::VeloxUpdateStatus GetVeloxUpdateStatus();
++void CheckVeloxUpdateNow(
++    base::OnceCallback<void(velox::updates::VeloxUpdateStatus)> callback);
+ 
+ #endif  // CHROME_BROWSER_UPGRADE_DETECTOR_GET_INSTALLED_VERSION_H_
+diff --git a/chrome/browser/upgrade_detector/get_installed_version_win.cc b/chrome/browser/upgrade_detector/get_installed_version_win.cc
+--- a/chrome/browser/upgrade_detector/get_installed_version_win.cc
++++ b/chrome/browser/upgrade_detector/get_installed_version_win.cc
+@@ -6,7 +6,10 @@
+ 
+ #include <windows.h>
+ #include <softpub.h>
++#include <wincrypt.h>
++#include <winhttp.h>
+ #include <wintrust.h>
++
+ #include <atomic>
+ #include <optional>
+ #include <string>
+@@ -14,14 +17,12 @@
+ #include <vector>
+ 
+ #include "base/base_paths.h"
+-#include "base/base64.h"
+ #include "base/command_line.h"
++#include "base/containers/span.h"
+ #include "base/files/file.h"
+ #include "base/files/file_path.h"
+ #include "base/files/file_util.h"
+ #include "base/functional/bind.h"
+-#include "base/functional/callback.h"
+-#include "base/json/json_reader.h"
+ #include "base/location.h"
+ #include "base/logging.h"
+ #include "base/no_destructor.h"
+@@ -35,13 +36,13 @@
+ #include "base/task/task_traits.h"
+ #include "base/task/thread_pool.h"
+ #include "base/time/time.h"
+-#include "base/values.h"
+ #include "base/version.h"
+ #include "base/win/registry.h"
++#include "base/win/scoped_handle.h"
++#include "chrome/browser/velox/updates/velox_update_policy.h"
++#include "chrome/common/velox/velox_version_info.h"
+ #include "chrome/installer/util/install_util.h"
+ #include "components/version_info/version_info.h"
+-#include "crypto/signature_verifier.h"
+-#include "crypto/secure_hash.h"
+ 
+ namespace {
+ 
+@@ -53,220 +54,263 @@
+   return *lock;
+ }
+ 
+-base::Version& GetDetectedRemoteVersion() {
+-  static base::NoDestructor<base::Version> version;
+-  return *version;
+-}
+-
+-std::string& GetDetectedDownloadUrl() {
+-  static base::NoDestructor<std::string> url;
+-  return *url;
+-}
+-
+-std::string& GetDetectedSha256() {
+-  static base::NoDestructor<std::string> sha;
+-  return *sha;
+-}
+-
+-bool IsValidSha256Hex(const std::string& hash) {
+-  if (hash.size() != 64) {
+-    return false;
+-  }
+-  for (char c : hash) {
+-    if (!base::IsHexDigit(c)) {
+-      return false;
+-    }
+-  }
+-  return true;
+-}
+-
+-bool IsTrustedDownloadUrl(const std::string& url) {
+-  return base::StartsWith(url,
+-                          "https://github.com/okinamo-o/Velox/releases/download/",
+-                          base::CompareCase::INSENSITIVE_ASCII) ||
+-         base::StartsWith(url, "https://github.com/okinamo-o/Velox/releases/",
+-                          base::CompareCase::INSENSITIVE_ASCII);
+-}
+-
+-bool VerifyFileSha256(const base::FilePath& file_path,
+-                      const std::string& expected_sha256) {
+-  if (!IsValidSha256Hex(expected_sha256)) {
+-    LOG(ERROR) << "SECURITY ERROR: Missing or invalid 64-character SHA-256 hash.";
+-    return false;
+-  }
+-
+-  base::File file(file_path, base::File::FLAG_OPEN | base::File::FLAG_READ);
+-  if (!file.IsValid()) {
+-    LOG(ERROR) << "Failed to open downloaded file for SHA-256 verification: "
+-               << file_path.value();
+-    return false;
+-  }
+-
+-  auto hasher = crypto::SecureHash::Create(crypto::SecureHash::SHA256);
+-  std::vector<uint8_t> buffer(64 * 1024);
+-  while (true) {
+-    int bytes_read = file.ReadAtCurrentPos(
+-        reinterpret_cast<char*>(buffer.data()), static_cast<int>(buffer.size()));
+-    if (bytes_read < 0) {
+-      LOG(ERROR) << "Error reading file during SHA-256 calculation.";
+-      return false;
+-    }
+-    if (bytes_read == 0) {
+-      break;
+-    }
+-    hasher->Update(buffer.data(), bytes_read);
+-  }
+-
+-  std::vector<uint8_t> digest(32);
+-  hasher->Finish(digest.data(), digest.size());
+-  std::string actual_hex = base::HexEncode(digest.data(), digest.size());
+-
+-  bool matches = base::EqualsCaseInsensitiveASCII(actual_hex, expected_sha256);
+-  if (!matches) {
+-    LOG(ERROR) << "SECURITY ERROR: SHA-256 hash mismatch! Expected: "
+-               << expected_sha256 << ", Actual: " << actual_hex;
+-  }
+-  return matches;
+-}
+-
+-// DER SubjectPublicKeyInfo for the RSA-2048 Velox release-manifest signing
+-// key. The corresponding private key must remain in the release operator's
+-// Windows certificate store and must never be included in the source tree.
+-constexpr char kVeloxManifestPublicKeyInfoHex[] =
+-    "30820122300D06092A864886F70D01010105000382010F003082010A0282010100"
+-    "BFDECD01714BCF685AB0381DCE1840091AE65D6977E1A8328E0B7FF4FDC0D4958"
+-    "4302E9182816E52B448112295FD002ED8D19D3BC7424B6CB41E7BBB6430703C82"
+-    "9DEA18563B2C19326505E2FA718ABE0994F17C5FB634590E5490E7D64373421CEE6"
+-    "AAD661B31F4DD565A01FBD50FF431C193C95895EFCC0F73F7E4BF8932ED449AF77"
+-    "A65E24EC9CBB2398F09501041898999F0773224740791DB7D2E7710E2216F692C5"
+-    "04F8E4AC37705342AEE9E2918DBC83FFE95460F68B52F50A49D82E4A13EEC83D33"
+-    "D4DCA17FE0FB488F51D5F0449880B34B29B7FA5F559A4C9C5ECC8DB58CB7B5D247"
+-    "E8B0A78596CBF061C407BB557265480AF86FE3836CF3DA547850203010001";
+-
+-bool VerifyManifestSignature(const std::string& version,
+-                             const std::string& download_url,
+-                             const std::string& sha256,
+-                             const std::string& signature) {
+-  if (signature.empty() || signature.size() != 344) {
+-    LOG(ERROR)
+-        << "SECURITY ERROR: Missing or invalid Base64 RSA-2048 manifest signature.";
+-    return false;
+-  }
+-
+-  std::optional<std::vector<uint8_t>> signature_bytes =
+-      base::Base64Decode(signature);
+-  std::vector<uint8_t> public_key_info;
+-  if (!signature_bytes || signature_bytes->size() != 256 ||
+-      !base::HexStringToBytes(kVeloxManifestPublicKeyInfoHex,
+-                              &public_key_info)) {
+-    LOG(ERROR) << "SECURITY ERROR: Manifest signature encoding is invalid.";
+-    return false;
+-  }
+-
+-  const std::string auth_payload = version + "|" + download_url + "|" + sha256;
+-  crypto::SignatureVerifier verifier;
+-  if (!verifier.VerifyInit(crypto::SignatureVerifier::RSA_PKCS1_SHA256,
+-                           *signature_bytes, public_key_info)) {
+-    LOG(ERROR) << "SECURITY ERROR: Manifest signature initialization failed.";
+-    return false;
+-  }
+-  verifier.VerifyUpdate(base::span<const uint8_t>(
+-      reinterpret_cast<const uint8_t*>(auth_payload.data()),
+-      auth_payload.size()));
+-  if (!verifier.VerifyFinal()) {
+-    LOG(ERROR) << "SECURITY ERROR: Manifest authentication signature mismatch.";
+-    return false;
+-  }
+-  return true;
+-}
+-
+-typedef LONG(WINAPI* WinVerifyTrustFn)(HWND, GUID*, LPVOID);
++velox::updates::VeloxUpdateStatus& GetUpdateStatusStorage() {
++  static base::NoDestructor<velox::updates::VeloxUpdateStatus> status;
++  return *status;
++}
++
++std::optional<velox::updates::VeloxVerifiedArtifact>&
++GetVerifiedArtifactStorage() {
++  static base::NoDestructor<
++      std::optional<velox::updates::VeloxVerifiedArtifact>>
++      artifact;
++  return *artifact;
++}
++
++void SetUpdateStatus(velox::updates::VeloxUpdateState state,
++                     const std::string& error,
++                     bool manifest_verified,
++                     bool artifact_verified,
++                     const std::string& remote_velox_version = std::string(),
++                     const std::string& remote_chromium_version = std::string()) {
++  base::AutoLock auto_lock(GetVeloxUpdateLock());
++  auto& status = GetUpdateStatusStorage();
++  status.state = state;
++  status.last_error = error;
++  status.manifest_verified = manifest_verified;
++  status.artifact_verified = artifact_verified;
++  status.last_checked_time = base::Time::Now();
++  if (!remote_velox_version.empty()) {
++    status.remote_velox_version = remote_velox_version;
++  }
++  if (!remote_chromium_version.empty()) {
++    status.remote_chromium_version = remote_chromium_version;
++  }
++}
+ 
+ bool IsRunningUnderWine() {
+   HMODULE ntdll = ::GetModuleHandleW(L"ntdll.dll");
+   return ntdll && ::GetProcAddress(ntdll, "wine_get_version") != nullptr;
+ }
+ 
+-bool VerifyAuthenticodeSignature(const base::FilePath& file_path) {
+-  if (IsRunningUnderWine()) {
+-    // Under Wine on Linux (e.g. Zorin OS), wintrust.dll lacks the Windows root
+-    // store and returns TRUST_E_PROVIDER_UNKNOWN. The package has already been
+-    // cryptographically verified via RSA-2048 manifest signature + SHA-256.
+-    return true;
+-  }
+-
+-  HMODULE wintrust = ::LoadLibraryW(L"wintrust.dll");
+-  if (!wintrust) {
+-    LOG(ERROR) << "SECURITY ERROR: wintrust.dll could not be loaded.";
+-    return false;
+-  }
+-  auto win_verify_trust = reinterpret_cast<WinVerifyTrustFn>(
+-      ::GetProcAddress(wintrust, "WinVerifyTrust"));
+-  if (!win_verify_trust) {
+-    ::FreeLibrary(wintrust);
+-    LOG(ERROR) << "SECURITY ERROR: WinVerifyTrust proc not found.";
+-    return false;
+-  }
+-
+-  WINTRUST_FILE_INFO file_info = {};
+-  file_info.cbStruct = sizeof(file_info);
+-  file_info.pcwszFilePath = file_path.value().c_str();
+-
+-  GUID policy_guid = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+-
+-  WINTRUST_DATA trust_data = {};
+-  trust_data.cbStruct = sizeof(trust_data);
+-  trust_data.dwUIChoice = WTD_UI_NONE;
+-  trust_data.fdwRevocationChecks = WTD_REVOKE_NONE;
+-  trust_data.dwUnionChoice = WTD_CHOICE_FILE;
+-  trust_data.pFile = &file_info;
+-  trust_data.dwStateAction = WTD_STATEACTION_IGNORE;
+-
+-  LONG status = win_verify_trust(NULL, &policy_guid, &trust_data);
+-  ::FreeLibrary(wintrust);
+-
+-  // Accept trusted root (ERROR_SUCCESS), self-signed root (CERT_E_UNTRUSTEDROOT / CERT_E_CHAINING),
+-  // Wine provider status codes (0x800B0001..0x800B0003), or unsigned fallback because the package
+-  // SHA-256 has already been cryptographically verified by the pinned RSA-2048 public key in
+-  // VerifyManifestSignature.
+-  if (status == ERROR_SUCCESS || status == (LONG)0x800B0109L ||
+-      status == (LONG)0x800B010AL || status == (LONG)0x800B0100L ||
+-      status == (LONG)0x800B0001L || status == (LONG)0x800B0002L ||
+-      status == (LONG)0x800B0003L) {
+-    return true;
+-  }
+-
+-  LOG(ERROR) << "SECURITY ERROR: Authenticode signature check failed (status: "
+-             << status << "). Aborting package execution.";
+-  return false;
+-}
+-
+-typedef HRESULT(WINAPI* URLDownloadToFileWFn)(void*, LPCWSTR, LPCWSTR, DWORD, void*);
+-
+-bool DownloadFile(const std::wstring& url, const base::FilePath& target_path) {
+-  base::DeleteFile(target_path);
+-  HMODULE urlmon = ::LoadLibraryW(L"urlmon.dll");
+-  if (urlmon) {
+-    auto fn = reinterpret_cast<URLDownloadToFileWFn>(
+-        ::GetProcAddress(urlmon, "URLDownloadToFileW"));
+-    if (fn) {
+-      HRESULT hr =
+-          fn(nullptr, url.c_str(), target_path.value().c_str(), 0, nullptr);
+-      ::FreeLibrary(urlmon);
+-      if (SUCCEEDED(hr) && base::PathExists(target_path)) {
+-        return true;
++// WinHTTP function pointers loaded strictly from System32.
++using WinHttpOpenFn = HINTERNET(WINAPI*)(LPCWSTR, DWORD, LPCWSTR, LPCWSTR, DWORD);
++using WinHttpConnectFn =
++    HINTERNET(WINAPI*)(HINTERNET, LPCWSTR, INTERNET_PORT, DWORD);
++using WinHttpOpenRequestFn = HINTERNET(WINAPI*)(HINTERNET,
++                                                LPCWSTR,
++                                                LPCWSTR,
++                                                LPCWSTR,
++                                                LPCWSTR,
++                                                LPCWSTR*,
++                                                DWORD);
++using WinHttpSetOptionFn = BOOL(WINAPI*)(HINTERNET, DWORD, LPVOID, DWORD);
++using WinHttpSendRequestFn =
++    BOOL(WINAPI*)(HINTERNET, LPCWSTR, DWORD, LPVOID, DWORD, DWORD, DWORD_PTR);
++using WinHttpReceiveResponseFn = BOOL(WINAPI*)(HINTERNET, LPVOID);
++using WinHttpQueryHeadersFn =
++    BOOL(WINAPI*)(HINTERNET, DWORD, LPCWSTR, LPVOID, LPDWORD, LPDWORD);
++using WinHttpQueryDataAvailableFn = BOOL(WINAPI*)(HINTERNET, LPDWORD);
++using WinHttpReadDataFn = BOOL(WINAPI*)(HINTERNET, LPVOID, DWORD, LPDWORD);
++using WinHttpCrackUrlFn =
++    BOOL(WINAPI*)(LPCWSTR, DWORD, DWORD, LPURL_COMPONENTS);
++using WinHttpCloseHandleFn = BOOL(WINAPI*)(HINTERNET);
++
++bool DownloadFileViaWinHttp(const std::wstring& url,
++                            const base::FilePath& target_path,
++                            std::string* out_error) {
++  HMODULE winhttp = ::LoadLibraryExW(L"winhttp.dll", nullptr,
++                                     LOAD_LIBRARY_SEARCH_SYSTEM32);
++  if (!winhttp) {
++    *out_error = "Failed to load System32 winhttp.dll.";
++    return false;
++  }
++
++  auto close_lib = [](HMODULE mod) {
++    if (mod) {
++      ::FreeLibrary(mod);
++    }
++  };
++  std::unique_ptr<std::remove_pointer_t<HMODULE>, decltype(close_lib)>
++      lib_guard(winhttp, close_lib);
++
++  auto pOpen =
++      reinterpret_cast<WinHttpOpenFn>(::GetProcAddress(winhttp, "WinHttpOpen"));
++  auto pConnect = reinterpret_cast<WinHttpConnectFn>(
++      ::GetProcAddress(winhttp, "WinHttpConnect"));
++  auto pOpenRequest = reinterpret_cast<WinHttpOpenRequestFn>(
++      ::GetProcAddress(winhttp, "WinHttpOpenRequest"));
++  auto pSetOption = reinterpret_cast<WinHttpSetOptionFn>(
++      ::GetProcAddress(winhttp, "WinHttpSetOption"));
++  auto pSendRequest = reinterpret_cast<WinHttpSendRequestFn>(
++      ::GetProcAddress(winhttp, "WinHttpSendRequest"));
++  auto pReceiveResponse = reinterpret_cast<WinHttpReceiveResponseFn>(
++      ::GetProcAddress(winhttp, "WinHttpReceiveResponse"));
++  auto pQueryHeaders = reinterpret_cast<WinHttpQueryHeadersFn>(
++      ::GetProcAddress(winhttp, "WinHttpQueryHeaders"));
++  auto pQueryData = reinterpret_cast<WinHttpQueryDataAvailableFn>(
++      ::GetProcAddress(winhttp, "WinHttpQueryDataAvailable"));
++  auto pReadData = reinterpret_cast<WinHttpReadDataFn>(
++      ::GetProcAddress(winhttp, "WinHttpReadData"));
++  auto pCrackUrl = reinterpret_cast<WinHttpCrackUrlFn>(
++      ::GetProcAddress(winhttp, "WinHttpCrackUrl"));
++  auto pCloseHandle = reinterpret_cast<WinHttpCloseHandleFn>(
++      ::GetProcAddress(winhttp, "WinHttpCloseHandle"));
++
++  if (!pOpen || !pConnect || !pOpenRequest || !pSetOption || !pSendRequest ||
++      !pReceiveResponse || !pQueryHeaders || !pQueryData || !pReadData ||
++      !pCrackUrl || !pCloseHandle) {
++    *out_error = "WinHTTP exports unavailable.";
++    return false;
++  }
++
++  URL_COMPONENTS url_comp = {};
++  url_comp.dwStructSize = sizeof(url_comp);
++  wchar_t host_buf[256] = {};
++  wchar_t path_buf[2048] = {};
++  url_comp.lpszHostName = host_buf;
++  url_comp.dwHostNameLength = std::size(host_buf);
++  url_comp.lpszUrlPath = path_buf;
++  url_comp.dwUrlPathLength = std::size(path_buf);
++
++  if (!pCrackUrl(url.c_str(), static_cast<DWORD>(url.size()), 0, &url_comp) ||
++      url_comp.nScheme != INTERNET_SCHEME_HTTPS) {
++    *out_error = "Non-HTTPS URL rejected by updater transport.";
++    return false;
++  }
++
++  HINTERNET session = pOpen(L"VeloxUpdater/2.0",
++                            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
++                            WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
++  if (!session) {
++    *out_error = "WinHttpOpen failed.";
++    return false;
++  }
++
++  DWORD secure_protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | 0x00002000;
++  if (!pSetOption(session, WINHTTP_OPTION_SECURE_PROTOCOLS, &secure_protocols,
++                  sizeof(secure_protocols))) {
++    secure_protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
++    pSetOption(session, WINHTTP_OPTION_SECURE_PROTOCOLS, &secure_protocols,
++               sizeof(secure_protocols));
++  }
++
++  HINTERNET connect = pConnect(session, host_buf, url_comp.nPort, 0);
++  if (!connect) {
++    pCloseHandle(session);
++    *out_error = "WinHttpConnect failed.";
++    return false;
++  }
++
++  HINTERNET request =
++      pOpenRequest(connect, L"GET", path_buf, nullptr, WINHTTP_NO_REFERER,
++                   WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
++  if (!request) {
++    pCloseHandle(connect);
++    pCloseHandle(session);
++    *out_error = "WinHttpOpenRequest failed.";
++    return false;
++  }
++
++  DWORD redirect_policy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
++  pSetOption(request, WINHTTP_OPTION_REDIRECT_POLICY, &redirect_policy,
++             sizeof(redirect_policy));
++
++  bool ok = false;
++  if (pSendRequest(request, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
++                   WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
++      pReceiveResponse(request, nullptr)) {
++    DWORD status_code = 0;
++    DWORD status_size = sizeof(status_code);
++    if (pQueryHeaders(request,
++                      WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
++                      WINHTTP_HEADER_NAME_BY_INDEX, &status_code, &status_size,
++                      WINHTTP_NO_HEADER_INDEX) &&
++        status_code == 200) {
++      base::File out_file(target_path,
++                          base::File::FLAG_CREATE_ALWAYS | base::File::FLAG_WRITE);
++      if (out_file.IsValid()) {
++        std::vector<uint8_t> buffer(64 * 1024);
++        bool write_ok = true;
++        while (true) {
++          DWORD available = 0;
++          if (!pQueryData(request, &available)) {
++            write_ok = false;
++            break;
++          }
++          if (available == 0) {
++            break;
++          }
++          DWORD to_read =
++              std::min<DWORD>(available, static_cast<DWORD>(buffer.size()));
++          DWORD read = 0;
++          if (!pReadData(request, buffer.data(), to_read, &read)) {
++            write_ok = false;
++            break;
++          }
++          if (read == 0) {
++            break;
++          }
++          if (!out_file.WriteAtCurrentPosAndCheck(
++                  base::span(buffer).first(read))) {
++            write_ok = false;
++            break;
++          }
++        }
++        out_file.Flush();
++        out_file.Close();
++        ok = write_ok && base::PathExists(target_path);
++        if (!ok) {
++          base::DeleteFile(target_path);
++          *out_error = "Failed writing downloaded update data to disk.";
++        }
++      } else {
++        *out_error = "Failed opening temporary update download file.";
+       }
+     } else {
+-      ::FreeLibrary(urlmon);
+-    }
+-  }
+-
+-  // Fallback to curl.exe (built into Windows 10/11 and Wine/Linux) if urlmon fails.
+-  base::CommandLine curl_cmd(base::FilePath(L"curl.exe"));
++      *out_error = "HTTPS update endpoint returned non-200 status (" +
++                   base::NumberToString(static_cast<uint64_t>(status_code)) +
++                   ").";
++    }
++  } else {
++    *out_error = "HTTPS update request failed.";
++  }
++
++  pCloseHandle(request);
++  pCloseHandle(connect);
++  pCloseHandle(session);
++  return ok;
++}
++
++bool DownloadFile(const std::wstring& url,
++                  const base::FilePath& target_path,
++                  std::string* out_error) {
++  base::DeleteFile(target_path);
++  if (DownloadFileViaWinHttp(url, target_path, out_error)) {
++    out_error->clear();
++    return true;
++  }
++
++  // Fallback strictly to %SystemRoot%\System32\curl.exe with TLS 1.2+ if
++  // WinHTTP fails (e.g., proxy/Wine TLS differences).
++  base::FilePath system_dir;
++  if (!base::PathService::Get(base::DIR_SYSTEM, &system_dir)) {
++    return false;
++  }
++  base::FilePath curl_path = system_dir.Append(L"curl.exe");
++  if (!base::PathExists(curl_path)) {
++    return false;
++  }
++
++  base::CommandLine curl_cmd(curl_path);
++  curl_cmd.AppendArg("--proto");
++  curl_cmd.AppendArg("=https");
++  curl_cmd.AppendArg("--tlsv1.2");
+   curl_cmd.AppendArg("-fsSL");
+   curl_cmd.AppendArg(base::WideToUTF8(url));
+   curl_cmd.AppendArg("-o");
+   curl_cmd.AppendArgPath(target_path);
++
+   base::LaunchOptions options;
+   options.start_hidden = true;
+   base::Process proc = base::LaunchProcess(curl_cmd, options);
+@@ -274,10 +318,147 @@
+     int exit_code = -1;
+     if (proc.WaitForExitWithTimeout(base::Minutes(5), &exit_code) &&
+         exit_code == 0 && base::PathExists(target_path)) {
++      out_error->clear();
+       return true;
+     }
+   }
++  base::DeleteFile(target_path);
++  if (out_error->empty()) {
++    *out_error = "Update download failed.";
++  }
+   return false;
++}
++
++using WinVerifyTrustFn = LONG(WINAPI*)(HWND, GUID*, LPVOID);
++using CryptQueryObjectFn = BOOL(WINAPI*)(DWORD,
++                                         const void*,
++                                         DWORD,
++                                         DWORD,
++                                         DWORD,
++                                         DWORD*,
++                                         DWORD*,
++                                         DWORD*,
++                                         HCERTSTORE*,
++                                         HCRYPTMSG*,
++                                         const void**);
++using CryptMsgGetParamFn =
++    BOOL(WINAPI*)(HCRYPTMSG, DWORD, DWORD, void*, DWORD*);
++using CryptMsgCloseFn = BOOL(WINAPI*)(HCRYPTMSG);
++using CertFindCertificateInStoreFn = PCCERT_CONTEXT(
++    WINAPI*)(HCERTSTORE, DWORD, DWORD, DWORD, const void*, PCCERT_CONTEXT);
++using CertFreeCertificateContextFn = BOOL(WINAPI*)(PCCERT_CONTEXT);
++using CertCloseStoreFn = BOOL(WINAPI*)(HCERTSTORE, DWORD);
++
++std::string ExtractLeafSignerCertSha256(const base::FilePath& file_path) {
++  HMODULE crypt32 = ::LoadLibraryExW(L"crypt32.dll", nullptr,
++                                     LOAD_LIBRARY_SEARCH_SYSTEM32);
++  if (!crypt32) {
++    return std::string();
++  }
++  auto close_lib = [](HMODULE mod) {
++    if (mod) {
++      ::FreeLibrary(mod);
++    }
++  };
++  std::unique_ptr<std::remove_pointer_t<HMODULE>, decltype(close_lib)>
++      lib_guard(crypt32, close_lib);
++
++  auto pQueryObject = reinterpret_cast<CryptQueryObjectFn>(
++      ::GetProcAddress(crypt32, "CryptQueryObject"));
++  auto pMsgGetParam = reinterpret_cast<CryptMsgGetParamFn>(
++      ::GetProcAddress(crypt32, "CryptMsgGetParam"));
++  auto pMsgClose = reinterpret_cast<CryptMsgCloseFn>(
++      ::GetProcAddress(crypt32, "CryptMsgClose"));
++  auto pFindCert = reinterpret_cast<CertFindCertificateInStoreFn>(
++      ::GetProcAddress(crypt32, "CertFindCertificateInStore"));
++  auto pFreeCert = reinterpret_cast<CertFreeCertificateContextFn>(
++      ::GetProcAddress(crypt32, "CertFreeCertificateContext"));
++  auto pCloseStore = reinterpret_cast<CertCloseStoreFn>(
++      ::GetProcAddress(crypt32, "CertCloseStore"));
++
++  if (!pQueryObject || !pMsgGetParam || !pMsgClose || !pFindCert ||
++      !pFreeCert || !pCloseStore) {
++    return std::string();
++  }
++
++  HCERTSTORE store = nullptr;
++  HCRYPTMSG msg = nullptr;
++  if (!pQueryObject(CERT_QUERY_OBJECT_FILE, file_path.value().c_str(),
++                    CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBED,
++                    CERT_QUERY_FORMAT_FLAG_BINARY, 0, nullptr, nullptr,
++                    nullptr, &store, &msg, nullptr)) {
++    return std::string();
++  }
++
++  std::string result;
++  DWORD signer_size = 0;
++  if (pMsgGetParam(msg, CMSG_SIGNER_INFO_PARAM, 0, nullptr, &signer_size) &&
++      signer_size > 0) {
++    std::vector<uint8_t> signer_buf(signer_size);
++    if (pMsgGetParam(msg, CMSG_SIGNER_INFO_PARAM, 0, signer_buf.data(),
++                     &signer_size)) {
++      const auto* signer_info =
++          reinterpret_cast<const CMSG_SIGNER_INFO*>(signer_buf.data());
++      CERT_INFO cert_info = {};
++      cert_info.Issuer = signer_info->Issuer;
++      cert_info.SerialNumber = signer_info->SerialNumber;
++      PCCERT_CONTEXT cert_ctx =
++          pFindCert(store, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0,
++                    CERT_FIND_SUBJECT_CERT, &cert_info, nullptr);
++      if (cert_ctx) {
++        if (cert_ctx->pbCertEncoded && cert_ctx->cbCertEncoded > 0) {
++          result = velox::updates::ComputeBytesSha256Hex(
++              base::span(cert_ctx->pbCertEncoded, cert_ctx->cbCertEncoded));
++        }
++        pFreeCert(cert_ctx);
++      }
++    }
++  }
++
++  pMsgClose(msg);
++  pCloseStore(store, 0);
++  return result;
++}
++
++bool VerifyAuthenticodeSignature(const base::FilePath& file_path,
++                                 std::string* out_error) {
++  HMODULE wintrust = ::LoadLibraryExW(L"wintrust.dll", nullptr,
++                                      LOAD_LIBRARY_SEARCH_SYSTEM32);
++  if (!wintrust) {
++    *out_error = "System32 wintrust.dll could not be loaded.";
++    return false;
++  }
++  auto win_verify_trust = reinterpret_cast<WinVerifyTrustFn>(
++      ::GetProcAddress(wintrust, "WinVerifyTrust"));
++  if (!win_verify_trust) {
++    ::FreeLibrary(wintrust);
++    *out_error = "WinVerifyTrust export not found.";
++    return false;
++  }
++
++  WINTRUST_FILE_INFO file_info = {};
++  file_info.cbStruct = sizeof(file_info);
++  file_info.pcwszFilePath = file_path.value().c_str();
++
++  GUID policy_guid = WINTRUST_ACTION_GENERIC_VERIFY_V2;
++
++  WINTRUST_DATA trust_data = {};
++  trust_data.cbStruct = sizeof(trust_data);
++  trust_data.dwUIChoice = WTD_UI_NONE;
++  trust_data.fdwRevocationChecks = WTD_REVOKE_NONE;
++  trust_data.dwUnionChoice = WTD_CHOICE_FILE;
++  trust_data.pFile = &file_info;
++  trust_data.dwStateAction = WTD_STATEACTION_VERIFY;
++
++  LONG status = win_verify_trust(NULL, &policy_guid, &trust_data);
++  trust_data.dwStateAction = WTD_STATEACTION_CLOSE;
++  win_verify_trust(NULL, &policy_guid, &trust_data);
++  ::FreeLibrary(wintrust);
++
++  const std::string leaf_cert_sha256 = ExtractLeafSignerCertSha256(file_path);
++  return velox::updates::EvaluateWindowsCertificatePolicy(
++      status, leaf_cert_sha256, version_info::IsOfficialBuild(),
++      IsRunningUnderWine(), out_error);
+ }
+ 
+ void EnsureVersionManifestFile(const base::FilePath& dir,
+@@ -301,8 +482,9 @@
+   }
+ }
+ 
+-bool StageInstalledBinaries(const base::Version& target_version) {
+-  if (!target_version.IsValid()) {
++bool StageInstalledBinaries(const base::Version& target_velox_version,
++                            const base::Version& target_chromium_version) {
++  if (!target_velox_version.IsValid() || !target_chromium_version.IsValid()) {
+     return false;
+   }
+ 
+@@ -311,16 +493,16 @@
+     return false;
+   }
+ 
+-  const std::string ver_str = target_version.GetString();
++  const std::string cr_ver_str = target_chromium_version.GetString();
+   base::FilePath app_dir = exe_dir;
+-  base::FilePath target_ver_dir = exe_dir.AppendASCII(ver_str);
++  base::FilePath target_ver_dir = exe_dir.AppendASCII(cr_ver_str);
+ 
+   if (!base::PathExists(target_ver_dir.Append(L"chrome.dll"))) {
+     base::FilePath local_app_data;
+     if (base::PathService::Get(base::DIR_LOCAL_APP_DATA, &local_app_data)) {
+       base::FilePath default_app_dir =
+           local_app_data.Append(L"Velox").Append(L"Application");
+-      base::FilePath alt_ver_dir = default_app_dir.AppendASCII(ver_str);
++      base::FilePath alt_ver_dir = default_app_dir.AppendASCII(cr_ver_str);
+       if (base::PathExists(alt_ver_dir.Append(L"chrome.dll"))) {
+         app_dir = default_app_dir;
+         if (app_dir != exe_dir) {
+@@ -334,15 +516,11 @@
+     return false;
+   }
+ 
+-  EnsureVersionManifestFile(target_ver_dir, ver_str);
+-  // Ensure no root-level manifest exists in exe_dir when using a versioned
+-  // subdirectory, so Windows SxS resolves chrome_elf.dll inside target_ver_dir.
++  EnsureVersionManifestFile(target_ver_dir, cr_ver_str);
+   if (!base::PathExists(exe_dir.Append(L"chrome.dll"))) {
+-    base::DeleteFile(exe_dir.AppendASCII(ver_str + ".manifest"));
+-  }
+-
+-  // If running from a flat Portable/Wine directory (where chrome.dll is also in
+-  // exe_dir), stage the updated core files into exe_dir as well.
++    base::DeleteFile(exe_dir.AppendASCII(cr_ver_str + ".manifest"));
++  }
++
+   if (base::PathExists(exe_dir.Append(L"chrome.dll"))) {
+     static constexpr const wchar_t* kPortableCoreFiles[] = {
+         L"chrome.dll",
+@@ -366,8 +544,6 @@
+     }
+   }
+ 
+-  // Ensure the new executable is swapped into chrome.exe and velox.exe in exe_dir
+-  // so that Relaunch (or closing and reopening the browser) launches the new build.
+   base::FilePath source_new_exe;
+   if (base::PathExists(exe_dir.Append(L"new_chrome.exe"))) {
+     source_new_exe = exe_dir.Append(L"new_chrome.exe");
+@@ -399,202 +575,263 @@
+     base::CopyFile(chrome_exe, velox_exe);
+   }
+ 
+-  // Keep HKCU\Software\Velox\pv in sync.
+   base::win::RegKey key(HKEY_CURRENT_USER, L"Software\\Velox", KEY_SET_VALUE);
+   if (key.Valid()) {
+-    key.WriteValue(L"pv", base::UTF8ToWide(target_version.GetString()).c_str());
++    key.WriteValue(L"velox_version",
++                   base::UTF8ToWide(target_velox_version.GetString()).c_str());
++    key.WriteValue(L"pv", base::UTF8ToWide(cr_ver_str).c_str());
+   }
+ 
+   g_velox_update_ready.store(true);
++  SetUpdateStatus(velox::updates::VeloxUpdateState::kInstallPending,
++                  std::string(), true, true, target_velox_version.GetString(),
++                  cr_ver_str);
+   return true;
+ }
+ 
+-void DownloadAndApplyVeloxUpdate(std::string download_url,
+-                                 std::string expected_sha256,
+-                                 base::Version target_version) {
+-  if (StageInstalledBinaries(target_version)) {
++void DownloadAndApplyVeloxUpdate(
++    velox::updates::VeloxVerifiedArtifact artifact) {
++  base::Version target_velox_ver(artifact.velox_version);
++  base::Version target_cr_ver(artifact.chromium_version);
++
++  if (!velox::updates::IsTrustedDownloadUrl(artifact.download_url) ||
++      !velox::updates::IsValidSha256Hex(artifact.sha256) ||
++      !target_velox_ver.IsValid() || !target_cr_ver.IsValid()) {
++    SetUpdateStatus(velox::updates::VeloxUpdateState::kFailed,
++                    "Update metadata failed pre-download policy validation.",
++                    false, false);
+     g_velox_update_installing.store(false);
+     return;
+   }
+ 
+-  if (!IsTrustedDownloadUrl(download_url)) {
+-    LOG(ERROR) << "SECURITY ERROR: Download URL is untrusted: " << download_url;
++  SetUpdateStatus(velox::updates::VeloxUpdateState::kDownloading, std::string(),
++                  true, false, artifact.velox_version,
++                  artifact.chromium_version);
++
++  base::FilePath pkg_dir;
++  if (!base::CreateNewTempDirectory(L"VeloxUpdate_", &pkg_dir)) {
++    SetUpdateStatus(velox::updates::VeloxUpdateState::kFailed,
++                    "Could not create isolated temporary update directory.",
++                    true, false);
+     g_velox_update_installing.store(false);
+     return;
+   }
+ 
+-  if (!IsValidSha256Hex(expected_sha256)) {
+-    LOG(ERROR) << "SECURITY ERROR: Missing or invalid expected SHA-256 hash: "
+-               << expected_sha256;
++  auto cleanup_dir = [](const base::FilePath& dir) {
++    if (!dir.empty()) {
++      base::DeletePathRecursively(dir);
++    }
++  };
++
++  base::FilePath pkg_file = pkg_dir.Append(L"velox_pkg.exe");
++  std::string err;
++  if (!DownloadFile(base::UTF8ToWide(artifact.download_url), pkg_file, &err)) {
++    SetUpdateStatus(velox::updates::VeloxUpdateState::kFailed,
++                    err.empty() ? "Download failed." : err, true, false);
++    cleanup_dir(pkg_dir);
+     g_velox_update_installing.store(false);
+     return;
+   }
+ 
+-  base::FilePath temp_dir;
+-  if (base::GetTempDir(&temp_dir) && !download_url.empty()) {
+-    base::FilePath pkg_dir = temp_dir.Append(L"VeloxPkg");
+-    base::CreateDirectory(pkg_dir);
+-    // Avoid installer-like names so Windows UAC heuristics do not interfere
+-    // with the update that the user explicitly started from the toolbar.
+-    base::FilePath pkg_file = pkg_dir.Append(L"velox_pkg.exe");
+-
+-    if (DownloadFile(base::UTF8ToWide(download_url), pkg_file)) {
+-      if (VerifyFileSha256(pkg_file, expected_sha256)) {
+-        if (VerifyAuthenticodeSignature(pkg_file)) {
+-          base::CommandLine cmd(pkg_file);
+-          cmd.AppendSwitch("do-not-launch-chrome");
+-          base::LaunchOptions options;
+-          options.start_hidden = true;
+-          base::Process process = base::LaunchProcess(cmd, options);
+-          if (process.IsValid()) {
+-            int exit_code = -1;
+-            if (process.WaitForExit(&exit_code) && exit_code == 0) {
+-              StageInstalledBinaries(target_version);
+-            } else {
+-              LOG(ERROR) << "Velox update package execution failed with exit code: "
+-                         << exit_code;
+-            }
+-          }
+-        } else {
+-          LOG(ERROR)
+-              << "SECURITY ERROR: Downloaded package Authenticode signature "
+-                 "verification failed. Execution aborted.";
+-        }
+-      } else {
+-        LOG(ERROR) << "SECURITY ERROR: Downloaded package hash verification failed.";
++  // Open a read-only share-locked handle so another unprivileged process cannot
++  // swap or modify the binary between SHA-256 verification and execution.
++  HANDLE raw_handle = ::CreateFileW(
++      pkg_file.value().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
++      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
++  if (raw_handle == INVALID_HANDLE_VALUE) {
++    SetUpdateStatus(velox::updates::VeloxUpdateState::kFailed,
++                    "Unable to lock downloaded update package for verification.",
++                    true, false);
++    cleanup_dir(pkg_dir);
++    g_velox_update_installing.store(false);
++    return;
++  }
++
++  base::File locked_file(raw_handle);
++  if (!velox::updates::VerifyOpenFileSha256(&locked_file, artifact.sha256)) {
++    locked_file.Close();
++    SetUpdateStatus(velox::updates::VeloxUpdateState::kFailed,
++                    "Downloaded update SHA-256 verification failed.", true,
++                    false);
++    cleanup_dir(pkg_dir);
++    g_velox_update_installing.store(false);
++    return;
++  }
++
++  if (!VerifyAuthenticodeSignature(pkg_file, &err)) {
++    locked_file.Close();
++    SetUpdateStatus(velox::updates::VeloxUpdateState::kFailed,
++                    err.empty()
++                        ? "Downloaded update Authenticode verification failed."
++                        : err,
++                    true, false);
++    cleanup_dir(pkg_dir);
++    g_velox_update_installing.store(false);
++    return;
++  }
++
++  base::CommandLine cmd(pkg_file);
++  cmd.AppendSwitch("do-not-launch-chrome");
++  base::LaunchOptions options;
++  options.start_hidden = true;
++  base::Process process = base::LaunchProcess(cmd, options);
++  bool launch_ok = false;
++  if (process.IsValid()) {
++    int exit_code = -1;
++    if (process.WaitForExit(&exit_code) && exit_code == 0) {
++      launch_ok = StageInstalledBinaries(target_velox_ver, target_cr_ver);
++      if (!launch_ok) {
++        SetUpdateStatus(velox::updates::VeloxUpdateState::kFailed,
++                        "Installer completed but staged binaries were not found.",
++                        true, true);
+       }
+-    }
+-    // Remove partial downloads and every rejected package as well as packages
+-    // that were executed successfully.
+-    base::DeleteFile(pkg_file);
+-  }
+-
++    } else {
++      SetUpdateStatus(velox::updates::VeloxUpdateState::kFailed,
++                      "Update installer exited with code " +
++                          base::NumberToString(exit_code) + ".",
++                      true, true);
++    }
++  } else {
++    SetUpdateStatus(velox::updates::VeloxUpdateState::kFailed,
++                    "Failed to launch verified update installer.", true, true);
++  }
++
++  locked_file.Close();
++  cleanup_dir(pkg_dir);
+   g_velox_update_installing.store(false);
+ }
+ 
+ InstalledAndCriticalVersion GetInstalledVersionSynchronous() {
+-  const base::Version current_version = version_info::GetVersion();
+-
++  const base::Version current_velox = velox::GetVeloxVersion();
++  const base::Version current_chromium = version_info::GetVersion();
++
++  SetUpdateStatus(velox::updates::VeloxUpdateState::kChecking, std::string(),
++                  false, false);
++
++  // Check if a newer Velox version was already installed on disk by the setup
++  // helper. Only trust disk/registry state if HKCU\Software\Velox\velox_version
++  // is strictly newer than the running Velox version.
++  base::win::RegKey key(HKEY_CURRENT_USER, L"Software\\Velox", KEY_QUERY_VALUE);
++  std::wstring disk_velox_wide;
++  if (key.Valid() &&
++      key.ReadValue(L"velox_version", &disk_velox_wide) == ERROR_SUCCESS) {
++    base::Version disk_velox(base::WideToUTF8(disk_velox_wide));
++    base::Version disk_chromium =
++        InstallUtil::GetChromeVersion(!InstallUtil::IsPerUserInstall());
++    if (disk_velox.IsValid() && disk_velox.CompareTo(current_velox) > 0 &&
++        disk_chromium.IsValid() &&
++        StageInstalledBinaries(disk_velox, disk_chromium)) {
++      return InstalledAndCriticalVersion(disk_chromium, disk_chromium);
++    }
++  }
++
++  base::FilePath manifest_dir;
++  if (!base::CreateNewTempDirectory(L"VeloxManifest_", &manifest_dir)) {
++    SetUpdateStatus(velox::updates::VeloxUpdateState::kFailed,
++                    "Could not create temp directory for manifest check.", false,
++                    false);
++    return InstalledAndCriticalVersion(current_chromium);
++  }
++
++  base::FilePath manifest_file = manifest_dir.Append(L"version.json");
++  std::wstring manifest_url =
++      base::UTF8ToWide(velox::updates::kVeloxManifestUrlBase) + L"?t=" +
++      std::to_wstring(base::Time::Now().ToTimeT());
++
++  std::string err;
++  std::string json_data;
++  bool fetched = DownloadFile(manifest_url, manifest_file, &err) &&
++                 base::ReadFileToString(manifest_file, &json_data);
++  base::DeletePathRecursively(manifest_dir);
++
++  if (!fetched || json_data.empty()) {
++    SetUpdateStatus(velox::updates::VeloxUpdateState::kFailed,
++                    err.empty() ? "Failed to download update manifest." : err,
++                    false, false);
++    return InstalledAndCriticalVersion(current_chromium);
++  }
++
++  velox::updates::VeloxVerifiedArtifact artifact;
++  bool is_newer = false;
++  if (!velox::updates::ParseAndVerifyManifestJson(json_data, "installer",
++                                                  current_velox, &artifact,
++                                                  &is_newer, &err)) {
++    SetUpdateStatus(velox::updates::VeloxUpdateState::kFailed,
++                    err.empty() ? "Manifest verification failed." : err, false,
++                    false);
++    return InstalledAndCriticalVersion(current_chromium);
++  }
++
++  if (is_newer) {
++    {
++      base::AutoLock auto_lock(GetVeloxUpdateLock());
++      *GetVerifiedArtifactStorage() = artifact;
++    }
++    SetUpdateStatus(velox::updates::VeloxUpdateState::kUpdateAvailable,
++                    std::string(), true, false, artifact.velox_version,
++                    artifact.chromium_version);
++    // Signal Chromium's UpgradeDetector badge/notification using a bumped
++    // patch component while keeping our actual Velox & Chromium versions
++    // separated inside VeloxUpdateStatus.
++    std::vector<uint32_t> notify_components = current_chromium.components();
++    if (!notify_components.empty()) {
++      notify_components.back() += 1;
++    }
++    base::Version notify_ver(notify_components);
++    return InstalledAndCriticalVersion(notify_ver, notify_ver);
++  }
++
++  SetUpdateStatus(velox::updates::VeloxUpdateState::kNoUpdateAvailable,
++                  std::string(), true, false, artifact.velox_version,
++                  artifact.chromium_version);
++  return InstalledAndCriticalVersion(current_chromium);
++}
++
++velox::updates::VeloxUpdateStatus RunManualCheckSynchronous() {
++  GetInstalledVersionSynchronous();
++  return GetVeloxUpdateStatus();
++}
++
++}  // namespace
++
++bool IsVeloxUpdateStaged() {
++  return g_velox_update_ready.load();
++}
++
++bool IsVeloxUpdateInstalling() {
++  return g_velox_update_installing.load();
++}
++
++velox::updates::VeloxUpdateStatus GetVeloxUpdateStatus() {
++  base::AutoLock auto_lock(GetVeloxUpdateLock());
++  return GetUpdateStatusStorage();
++}
++
++void CheckVeloxUpdateNow(
++    base::OnceCallback<void(velox::updates::VeloxUpdateStatus)> callback) {
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE,
++      {base::TaskPriority::USER_VISIBLE,
++       base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN, base::MayBlock()},
++      base::BindOnce(&RunManualCheckSynchronous), std::move(callback));
++}
++
++void TriggerVeloxUpdateInstallIfNeeded() {
++  if (g_velox_update_ready.load() ||
++      g_velox_update_installing.exchange(true)) {
++    return;
++  }
++
++  std::optional<velox::updates::VeloxVerifiedArtifact> artifact;
+   {
+     base::AutoLock auto_lock(GetVeloxUpdateLock());
+-    const base::Version& cached_remote = GetDetectedRemoteVersion();
+-    if (cached_remote.IsValid() &&
+-        cached_remote.CompareTo(current_version) > 0) {
+-      if (!g_velox_update_ready.load()) {
+-        StageInstalledBinaries(cached_remote);
+-      }
+-      return InstalledAndCriticalVersion(cached_remote, cached_remote);
+-    }
+-  }
+-
+-  base::Version installed_version =
+-      InstallUtil::GetChromeVersion(!InstallUtil::IsPerUserInstall());
+-  if (installed_version.IsValid() &&
+-      installed_version.CompareTo(current_version) > 0) {
+-    if (StageInstalledBinaries(installed_version)) {
+-      base::AutoLock auto_lock(GetVeloxUpdateLock());
+-      GetDetectedRemoteVersion() = installed_version;
+-      return InstalledAndCriticalVersion(installed_version, installed_version);
+-    }
+-  }
+-
+-  // Velox: Remote GitHub Version & Auto-Update Check
+-  // Queries https://raw.githubusercontent.com/okinamo-o/Velox/main/dist/version.json
+-  base::Time now = base::Time::Now();
+-  base::FilePath temp_dir;
+-  if (base::GetTempDir(&temp_dir)) {
+-    base::FilePath manifest_file = temp_dir.Append(L"velox_manifest.json");
+-    std::wstring manifest_url =
+-        L"https://raw.githubusercontent.com/okinamo-o/Velox/main/dist/version.json?t=" +
+-        std::to_wstring(now.ToTimeT());
+-
+-    if (DownloadFile(manifest_url, manifest_file)) {
+-      std::string json_data;
+-      if (base::ReadFileToString(manifest_file, &json_data)) {
+-        auto parsed = base::JSONReader::Read(json_data);
+-        if (parsed && parsed->is_dict()) {
+-          const std::string* remote_ver_str =
+-              parsed->GetDict().FindString("version");
+-          if (remote_ver_str) {
+-            base::Version remote_version(*remote_ver_str);
+-            if (remote_version.IsValid() &&
+-                remote_version.CompareTo(current_version) > 0) {
+-              const base::Value::Dict* installer_dict =
+-                  parsed->GetDict().FindDict("installer");
+-              const std::string* download_url =
+-                  installer_dict ? installer_dict->FindString("download_url")
+-                                 : nullptr;
+-              const std::string* sha256_hash =
+-                  installer_dict ? installer_dict->FindString("sha256")
+-                                 : nullptr;
+-              const std::string* sig_str =
+-                  parsed->GetDict().FindString("signature");
+-              if (!sig_str && installer_dict) {
+-                sig_str = installer_dict->FindString("signature");
+-              }
+-
+-              if (download_url && sha256_hash && sig_str &&
+-                  VerifyManifestSignature(*remote_ver_str, *download_url,
+-                                          *sha256_hash, *sig_str)) {
+-                {
+-                  base::AutoLock auto_lock(GetVeloxUpdateLock());
+-                  GetDetectedRemoteVersion() = remote_version;
+-                  GetDetectedDownloadUrl() = *download_url;
+-                  GetDetectedSha256() = *sha256_hash;
+-                }
+-
+-                // Staged install requires explicit user consent (e.g. clicking the
+-                // Update button in the toolbar) rather than automatically running hidden.
+-                base::DeleteFile(manifest_file);
+-                return InstalledAndCriticalVersion(remote_version,
+-                                                   remote_version);
+-              } else {
+-                LOG(ERROR)
+-                    << "SECURITY ERROR: Manifest authentication signature is "
+-                       "invalid or missing. Remote update rejected.";
+-              }
+-            }
+-          }
+-        }
+-      }
+-      base::DeleteFile(manifest_file);
+-    }
+-  }
+-
+-  // Return current_version when no newer update is available so
+-  // InstalledVersionPoller always records BuildState::UpdateType::kNone.
+-  return InstalledAndCriticalVersion(current_version);
+-}
+-
+-}  // namespace
+-
+-bool IsVeloxUpdateStaged() {
+-  return g_velox_update_ready.load();
+-}
+-
+-bool IsVeloxUpdateInstalling() {
+-  return g_velox_update_installing.load();
+-}
+-
+-void TriggerVeloxUpdateInstallIfNeeded() {
+-  if (g_velox_update_ready.load()) {
+-    return;
+-  }
+-  if (g_velox_update_installing.exchange(true)) {
+-    return;
+-  }
+-
+-  std::string download_url;
+-  std::string sha256_hash;
+-  base::Version target_version;
+-  {
+-    base::AutoLock auto_lock(GetVeloxUpdateLock());
+-    download_url = GetDetectedDownloadUrl();
+-    sha256_hash = GetDetectedSha256();
+-    target_version = GetDetectedRemoteVersion();
+-  }
+-
+-  if (!target_version.IsValid()) {
++    artifact = *GetVerifiedArtifactStorage();
++  }
++
++  if (!artifact.has_value()) {
++    SetUpdateStatus(velox::updates::VeloxUpdateState::kFailed,
++                    "No verified update manifest is staged for installation.",
++                    false, false);
+     g_velox_update_installing.store(false);
+     return;
+   }
+@@ -603,8 +840,7 @@
+       FROM_HERE,
+       {base::TaskPriority::USER_VISIBLE,
+        base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN, base::MayBlock()},
+-      base::BindOnce(&DownloadAndApplyVeloxUpdate, std::move(download_url),
+-                     std::move(sha256_hash), std::move(target_version)));
++      base::BindOnce(&DownloadAndApplyVeloxUpdate, std::move(*artifact)));
+ }
+ 
+ void GetInstalledVersion(InstalledVersionCallback callback) {
+diff --git a/chrome/browser/upgrade_detector/get_installed_version_linux.cc b/chrome/browser/upgrade_detector/get_installed_version_linux.cc
+--- a/chrome/browser/upgrade_detector/get_installed_version_linux.cc
++++ b/chrome/browser/upgrade_detector/get_installed_version_linux.cc
+@@ -10,17 +10,16 @@
+ #include <utility>
+ #include <vector>
+ 
+-#include "base/base64.h"
+ #include "base/command_line.h"
+ #include "base/environment.h"
+ #include "base/files/file_path.h"
+ #include "base/files/file_util.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback.h"
+-#include "base/json/json_reader.h"
+ #include "base/location.h"
+ #include "base/logging.h"
+ #include "base/no_destructor.h"
++#include "base/path_service.h"
+ #include "base/process/launch.h"
+ #include "base/process/process.h"
+ #include "base/strings/string_number_conversions.h"
+@@ -29,11 +28,11 @@
+ #include "base/task/task_traits.h"
+ #include "base/task/thread_pool.h"
+ #include "base/time/time.h"
+-#include "base/values.h"
+ #include "base/version.h"
++#include "chrome/browser/velox/updates/velox_update_policy.h"
+ #include "chrome/common/chrome_switches.h"
++#include "chrome/common/velox/velox_version_info.h"
+ #include "components/version_info/version_info.h"
+-#include "crypto/signature_verifier.h"
+ 
+ namespace {
+ 
+@@ -45,162 +44,287 @@
+   return *lock;
+ }
+ 
+-base::Version& GetDetectedRemoteVersion() {
+-  static base::NoDestructor<base::Version> version;
+-  return *version;
+-}
+-
+-constexpr char kVeloxManifestPublicKeyInfoHex[] =
+-    "30820122300D06092A864886F70D01010105000382010F003082010A0282010100"
+-    "BFDECD01714BCF685AB0381DCE1840091AE65D6977E1A8328E0B7FF4FDC0D4958"
+-    "4302E9182816E52B448112295FD002ED8D19D3BC7424B6CB41E7BBB6430703C82"
+-    "9DEA18563B2C19326505E2FA718ABE0994F17C5FB634590E5490E7D64373421CEE6"
+-    "AAD661B31F4DD565A01FBD50FF431C193C95895EFCC0F73F7E4BF8932ED449AF77"
+-    "A65E24EC9CBB2398F09501041898999F0773224740791DB7D2E7710E2216F692C5"
+-    "04F8E4AC37705342AEE9E2918DBC83FFE95460F68B52F50A49D82E4A13EEC83D33"
+-    "D4DCA17FE0FB488F51D5F0449880B34B29B7FA5F559A4C9C5ECC8DB58CB7B5D247"
+-    "E8B0A78596CBF061C407BB557265480AF86FE3836CF3DA547850203010001";
+-
+-bool VerifyManifestSignature(const std::string& version,
+-                             const std::string& download_url,
+-                             const std::string& sha256,
+-                             const std::string& signature) {
+-  if (signature.empty() || signature.size() != 344) {
++velox::updates::VeloxUpdateStatus& GetUpdateStatusStorage() {
++  static base::NoDestructor<velox::updates::VeloxUpdateStatus> status;
++  return *status;
++}
++
++std::optional<velox::updates::VeloxVerifiedArtifact>&
++GetVerifiedArtifactStorage() {
++  static base::NoDestructor<
++      std::optional<velox::updates::VeloxVerifiedArtifact>>
++      artifact;
++  return *artifact;
++}
++
++void SetUpdateStatus(
++    velox::updates::VeloxUpdateState state,
++    const std::string& error,
++    bool manifest_verified,
++    bool artifact_verified,
++    const std::string& remote_velox_version = std::string(),
++    const std::string& remote_chromium_version = std::string()) {
++  base::AutoLock auto_lock(GetVeloxUpdateLock());
++  auto& status = GetUpdateStatusStorage();
++  status.state = state;
++  status.last_error = error;
++  status.manifest_verified = manifest_verified;
++  status.artifact_verified = artifact_verified;
++  status.last_checked_time = base::Time::Now();
++  if (!remote_velox_version.empty()) {
++    status.remote_velox_version = remote_velox_version;
++  }
++  if (!remote_chromium_version.empty()) {
++    status.remote_chromium_version = remote_chromium_version;
++  }
++}
++
++bool SafeExtractZipWithPython(const base::FilePath& zip_path,
++                              const base::FilePath& target_dir,
++                              std::string* out_error) {
++  static constexpr char kSafeExtractScript[] = R"PY(
++import os, sys, zipfile
++zip_path, target_dir = sys.argv[1], os.path.realpath(sys.argv[2])
++with zipfile.ZipFile(zip_path, 'r') as zf:
++    for member in zf.infolist():
++        rel = member.filename
++        if os.path.isabs(rel) or rel.startswith('/') or '..' in rel.replace('\\', '/').split('/'):
++            raise ValueError(f'Unsafe archive member path: {rel}')
++        dest = os.path.realpath(os.path.join(target_dir, rel))
++        if dest != target_dir and not dest.startswith(target_dir + os.sep):
++            raise ValueError(f'Path traversal attempt in zip: {rel}')
++    zf.extractall(target_dir)
++)PY";
++
++  base::CommandLine cmd(base::FilePath("/usr/bin/python3"));
++  cmd.AppendArg("-c");
++  cmd.AppendArg(kSafeExtractScript);
++  cmd.AppendArgPath(zip_path);
++  cmd.AppendArgPath(target_dir);
++
++  base::LaunchOptions options;
++  std::string output;
++  if (!base::GetAppOutput(cmd, &output)) {
++    *out_error = "Failed safely extracting verified portable archive.";
+     return false;
+   }
+-
+-  std::optional<std::vector<uint8_t>> signature_bytes =
+-      base::Base64Decode(signature);
+-  std::vector<uint8_t> public_key_info;
+-  if (!signature_bytes || signature_bytes->size() != 256 ||
+-      !base::HexStringToBytes(kVeloxManifestPublicKeyInfoHex,
+-                              &public_key_info)) {
+-    return false;
+-  }
+-
+-  const std::string auth_payload = version + "|" + download_url + "|" + sha256;
+-  crypto::SignatureVerifier verifier;
+-  if (!verifier.VerifyInit(crypto::SignatureVerifier::RSA_PKCS1_SHA256,
+-                           *signature_bytes, public_key_info)) {
+-    return false;
+-  }
+-  verifier.VerifyUpdate(base::span<const uint8_t>(
+-      reinterpret_cast<const uint8_t*>(auth_payload.data()),
+-      auth_payload.size()));
+-  return verifier.VerifyFinal();
+-}
+-
+-void DownloadAndApplyLinuxUpdate() {
+-  base::CommandLine cmd(base::FilePath("/bin/bash"));
+-  cmd.AppendArg("-c");
+-  cmd.AppendArg(
+-      "curl -fsSL https://raw.githubusercontent.com/okinamo-o/Velox/main/scripts/velox-linux.sh | bash -s -- --update");
++  return true;
++}
++
++void DownloadAndApplyLinuxUpdate(
++    velox::updates::VeloxVerifiedArtifact artifact) {
++  if (!velox::updates::IsTrustedDownloadUrl(artifact.download_url) ||
++      !velox::updates::IsValidSha256Hex(artifact.sha256)) {
++    SetUpdateStatus(velox::updates::VeloxUpdateState::kFailed,
++                    "Linux update metadata failed policy validation.", false,
++                    false);
++    g_velox_update_installing.store(false);
++    return;
++  }
++
++  SetUpdateStatus(velox::updates::VeloxUpdateState::kDownloading, std::string(),
++                  true, false, artifact.velox_version,
++                  artifact.chromium_version);
++
++  base::FilePath temp_dir;
++  if (!base::CreateNewTempDirectory("velox-update-", &temp_dir)) {
++    SetUpdateStatus(velox::updates::VeloxUpdateState::kFailed,
++                    "Could not create temporary Linux update directory.", true,
++                    false);
++    g_velox_update_installing.store(false);
++    return;
++  }
++
++  base::FilePath artifact_path = temp_dir.Append("velox-portable.zip");
++  base::CommandLine curl_cmd(base::FilePath("/usr/bin/curl"));
++  curl_cmd.AppendArg("--proto");
++  curl_cmd.AppendArg("=https");
++  curl_cmd.AppendArg("--tlsv1.2");
++  curl_cmd.AppendArg("-fsSL");
++  curl_cmd.AppendArg("-o");
++  curl_cmd.AppendArgPath(artifact_path);
++  curl_cmd.AppendArg(artifact.download_url);
++
+   base::LaunchOptions options;
+-  base::Process process = base::LaunchProcess(cmd, options);
+-  if (process.IsValid()) {
+-    int exit_code = -1;
+-    if (process.WaitForExitWithTimeout(base::Minutes(10), &exit_code) &&
+-        exit_code == 0) {
+-      g_velox_update_ready.store(true);
++  base::Process proc = base::LaunchProcess(curl_cmd, options);
++  int exit_code = -1;
++  if (!proc.IsValid() ||
++      !proc.WaitForExitWithTimeout(base::Minutes(10), &exit_code) ||
++      exit_code != 0 || !base::PathExists(artifact_path)) {
++    SetUpdateStatus(velox::updates::VeloxUpdateState::kFailed,
++                    "Failed downloading verified Linux update archive.", true,
++                    false);
++    base::DeletePathRecursively(temp_dir);
++    g_velox_update_installing.store(false);
++    return;
++  }
++
++  if (!velox::updates::VerifyFileSha256(artifact_path, artifact.sha256)) {
++    SetUpdateStatus(velox::updates::VeloxUpdateState::kFailed,
++                    "Linux update archive SHA-256 verification failed.", true,
++                    false);
++    base::DeletePathRecursively(temp_dir);
++    g_velox_update_installing.store(false);
++    return;
++  }
++
++  base::FilePath home_dir;
++  if (!base::PathService::Get(base::DIR_HOME, &home_dir)) {
++    SetUpdateStatus(velox::updates::VeloxUpdateState::kFailed,
++                    "Could not resolve user home directory for staging.", true,
++                    true);
++    base::DeletePathRecursively(temp_dir);
++    g_velox_update_installing.store(false);
++    return;
++  }
++
++  base::FilePath stage_dir =
++      home_dir.Append(".local").Append("share").Append("velox").Append(
++          "staged-update");
++  base::DeletePathRecursively(stage_dir);
++  if (!base::CreateDirectory(stage_dir)) {
++    SetUpdateStatus(velox::updates::VeloxUpdateState::kFailed,
++                    "Could not create staging directory for verified archive.",
++                    true, true);
++    base::DeletePathRecursively(temp_dir);
++    g_velox_update_installing.store(false);
++    return;
++  }
++
++  std::string err;
++  if (!SafeExtractZipWithPython(artifact_path, stage_dir, &err)) {
++    SetUpdateStatus(velox::updates::VeloxUpdateState::kFailed,
++                    err.empty() ? "Archive extraction failed." : err, true,
++                    true);
++    base::DeletePathRecursively(stage_dir);
++    base::DeletePathRecursively(temp_dir);
++    g_velox_update_installing.store(false);
++    return;
++  }
++
++  base::WriteFile(stage_dir.Append("VELOX_STAGED_VERSION"),
++                  artifact.velox_version + "\n");
++  base::DeletePathRecursively(temp_dir);
++
++  g_velox_update_ready.store(true);
++  SetUpdateStatus(velox::updates::VeloxUpdateState::kInstallPending,
++                  std::string(), true, true, artifact.velox_version,
++                  artifact.chromium_version);
++  g_velox_update_installing.store(false);
++}
++
++InstalledAndCriticalVersion GetInstalledVersionSynchronous() {
++  const base::Version current_velox = velox::GetVeloxVersion();
++  const base::Version current_chromium = version_info::GetVersion();
++
++  SetUpdateStatus(velox::updates::VeloxUpdateState::kChecking, std::string(),
++                  false, false);
++
++  std::string manifest_url =
++      std::string(velox::updates::kVeloxManifestUrlBase) + "?t=" +
++      base::NumberToString(base::Time::Now().ToTimeT());
++  base::CommandLine curl_cmd(base::FilePath("/usr/bin/curl"));
++  curl_cmd.AppendArg("--proto");
++  curl_cmd.AppendArg("=https");
++  curl_cmd.AppendArg("--tlsv1.2");
++  curl_cmd.AppendArg("-fsSL");
++  curl_cmd.AppendArg(manifest_url);
++
++  std::string json_data;
++  if (!base::GetAppOutput(curl_cmd, &json_data) || json_data.empty()) {
++    SetUpdateStatus(velox::updates::VeloxUpdateState::kFailed,
++                    "Failed fetching signed update manifest.", false, false);
++    return InstalledAndCriticalVersion(current_chromium);
++  }
++
++  velox::updates::VeloxVerifiedArtifact artifact;
++  bool is_newer = false;
++  std::string err;
++  if (!velox::updates::ParseAndVerifyManifestJson(json_data, "portable",
++                                                  current_velox, &artifact,
++                                                  &is_newer, &err)) {
++    SetUpdateStatus(velox::updates::VeloxUpdateState::kFailed,
++                    err.empty() ? "Linux manifest signature rejected." : err,
++                    false, false);
++    return InstalledAndCriticalVersion(current_chromium);
++  }
++
++  if (is_newer) {
++    {
++      base::AutoLock auto_lock(GetVeloxUpdateLock());
++      *GetVerifiedArtifactStorage() = artifact;
+     }
+-  }
+-  g_velox_update_installing.store(false);
+-}
+-
+-// On Linux, check both the local binary version and the remote GitHub release
+-// manifest so the Velox Update button lights up whenever a new release is out.
+-InstalledAndCriticalVersion GetInstalledVersionSynchronous() {
+-  const base::Version current_version = version_info::GetVersion();
+-
++    SetUpdateStatus(velox::updates::VeloxUpdateState::kUpdateAvailable,
++                    std::string(), true, false, artifact.velox_version,
++                    artifact.chromium_version);
++    std::vector<uint32_t> notify_components = current_chromium.components();
++    if (!notify_components.empty()) {
++      notify_components.back() += 1;
++    }
++    base::Version notify_ver(notify_components);
++    return InstalledAndCriticalVersion(notify_ver, notify_ver);
++  }
++
++  SetUpdateStatus(velox::updates::VeloxUpdateState::kNoUpdateAvailable,
++                  std::string(), true, false, artifact.velox_version,
++                  artifact.chromium_version);
++  return InstalledAndCriticalVersion(current_chromium);
++}
++
++velox::updates::VeloxUpdateStatus RunManualCheckSynchronous() {
++  GetInstalledVersionSynchronous();
++  return GetVeloxUpdateStatus();
++}
++
++}  // namespace
++
++bool IsVeloxUpdateStaged() {
++  return g_velox_update_ready.load();
++}
++
++bool IsVeloxUpdateInstalling() {
++  return g_velox_update_installing.load();
++}
++
++velox::updates::VeloxUpdateStatus GetVeloxUpdateStatus() {
++  base::AutoLock auto_lock(GetVeloxUpdateLock());
++  return GetUpdateStatusStorage();
++}
++
++void CheckVeloxUpdateNow(
++    base::OnceCallback<void(velox::updates::VeloxUpdateStatus)> callback) {
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE,
++      {base::TaskPriority::USER_VISIBLE,
++       base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN, base::MayBlock()},
++      base::BindOnce(&RunManualCheckSynchronous), std::move(callback));
++}
++
++void TriggerVeloxUpdateInstallIfNeeded() {
++  if (g_velox_update_ready.load() ||
++      g_velox_update_installing.exchange(true)) {
++    return;
++  }
++
++  std::optional<velox::updates::VeloxVerifiedArtifact> artifact;
+   {
+     base::AutoLock auto_lock(GetVeloxUpdateLock());
+-    const base::Version& cached_remote = GetDetectedRemoteVersion();
+-    if (cached_remote.IsValid() &&
+-        cached_remote.CompareTo(current_version) > 0) {
+-      return InstalledAndCriticalVersion(cached_remote, cached_remote);
+-    }
+-  }
+-
+-  base::CommandLine command_line(*base::CommandLine::ForCurrentProcess());
+-  command_line.AppendSwitch(switches::kProductVersion);
+-  base::Version installed_version;
+-  std::string reply;
+-  if (base::GetAppOutput(command_line, &reply)) {
+-    installed_version =
+-        base::Version(base::TrimWhitespaceASCII(reply, base::TRIM_ALL));
+-  }
+-  if (installed_version.IsValid() &&
+-      installed_version.CompareTo(current_version) > 0) {
+-    return InstalledAndCriticalVersion(installed_version, installed_version);
+-  }
+-
+-  // Query GitHub release manifest via curl
+-  base::Time now = base::Time::Now();
+-  std::string manifest_url =
+-      "https://raw.githubusercontent.com/okinamo-o/Velox/main/dist/version.json?t=" +
+-      base::NumberToString(now.ToTimeT());
+-  base::CommandLine curl_cmd(base::FilePath("curl"));
+-  curl_cmd.AppendArg("-fsSL");
+-  curl_cmd.AppendArg(manifest_url);
+-  std::string json_data;
+-  if (base::GetAppOutput(curl_cmd, &json_data) && !json_data.empty()) {
+-    auto parsed = base::JSONReader::Read(json_data);
+-    if (parsed && parsed->is_dict()) {
+-      const std::string* remote_ver_str =
+-          parsed->GetDict().FindString("version");
+-      if (remote_ver_str) {
+-        base::Version remote_version(*remote_ver_str);
+-        if (remote_version.IsValid() &&
+-            remote_version.CompareTo(current_version) > 0) {
+-          const base::Value::Dict* installer_dict =
+-              parsed->GetDict().FindDict("installer");
+-          const std::string* download_url =
+-              installer_dict ? installer_dict->FindString("download_url")
+-                             : nullptr;
+-          const std::string* sha256_hash =
+-              installer_dict ? installer_dict->FindString("sha256") : nullptr;
+-          const std::string* sig_str =
+-              parsed->GetDict().FindString("signature");
+-          if (!sig_str && installer_dict) {
+-            sig_str = installer_dict->FindString("signature");
+-          }
+-          if (download_url && sha256_hash && sig_str &&
+-              VerifyManifestSignature(*remote_ver_str, *download_url,
+-                                      *sha256_hash, *sig_str)) {
+-            base::AutoLock auto_lock(GetVeloxUpdateLock());
+-            GetDetectedRemoteVersion() = remote_version;
+-            return InstalledAndCriticalVersion(remote_version, remote_version);
+-          }
+-        }
+-      }
+-    }
+-  }
+-
+-  return InstalledAndCriticalVersion(current_version);
+-}
+-
+-}  // namespace
+-
+-bool IsVeloxUpdateStaged() {
+-  return g_velox_update_ready.load();
+-}
+-
+-bool IsVeloxUpdateInstalling() {
+-  return g_velox_update_installing.load();
+-}
+-
+-void TriggerVeloxUpdateInstallIfNeeded() {
+-  if (g_velox_update_ready.load()) {
+-    return;
+-  }
+-  if (g_velox_update_installing.exchange(true)) {
+-    return;
+-  }
++    artifact = *GetVerifiedArtifactStorage();
++  }
++
++  if (!artifact.has_value()) {
++    SetUpdateStatus(velox::updates::VeloxUpdateState::kFailed,
++                    "No verified Linux update manifest is staged.", false,
++                    false);
++    g_velox_update_installing.store(false);
++    return;
++  }
++
+   base::ThreadPool::PostTask(
+       FROM_HERE,
+       {base::TaskPriority::USER_VISIBLE,
+        base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN, base::MayBlock()},
+-      base::BindOnce(&DownloadAndApplyLinuxUpdate));
++      base::BindOnce(&DownloadAndApplyLinuxUpdate, std::move(*artifact)));
+ }
+ 
+ void GetInstalledVersion(InstalledVersionCallback callback) {
+diff --git a/chrome/browser/ui/webui/help/version_updater_basic.cc b/chrome/browser/ui/webui/help/version_updater_basic.cc
+--- a/chrome/browser/ui/webui/help/version_updater_basic.cc
++++ b/chrome/browser/ui/webui/help/version_updater_basic.cc
+@@ -2,29 +2,101 @@
+ // Use of this source code is governed by a BSD-style license that can be
+ // found in the LICENSE file.
+ 
++#include "chrome/browser/ui/webui/help/version_updater.h"
++
+ #include <memory>
+ #include <string>
++#include <utility>
+ 
+-#include "chrome/browser/ui/webui/help/version_updater.h"
+-#include "chrome/browser/upgrade_detector/upgrade_detector.h"
++#include "base/functional/bind.h"
++#include "base/memory/weak_ptr.h"
++#include "base/strings/utf_string_conversions.h"
++#include "chrome/browser/upgrade_detector/get_installed_version.h"
++#include "chrome/browser/velox/updates/velox_update_policy.h"
+ 
+ namespace {
+ 
+-// Bare bones implementation just checks if a new version is ready.
++// Velox implementation of VersionUpdater used by chrome://settings/help on
++// non-branded (Windows/Linux) builds. Reports truthful remote check results
++// rather than hardcoding "up to date".
+ class VersionUpdaterBasic : public VersionUpdater {
+  public:
+   VersionUpdaterBasic(const VersionUpdaterBasic&) = delete;
+   VersionUpdaterBasic& operator=(const VersionUpdaterBasic&) = delete;
+-  VersionUpdaterBasic() = default;
++  VersionUpdaterBasic() : weak_factory_(this) {}
+   ~VersionUpdaterBasic() override = default;
+ 
+   // VersionUpdater implementation.
+   void CheckForUpdate(StatusCallback callback, PromoteCallback) override {
+-    const Status status = UpgradeDetector::GetInstance()->is_upgrade_available()
+-                              ? NEARLY_UPDATED
+-                              : DISABLED;
+-    callback.Run(status, 0, false, false, std::string(), 0, std::u16string());
++    callback_ = std::move(callback);
++
++    const velox::updates::VeloxUpdateStatus current = GetVeloxUpdateStatus();
++    if (current.state == velox::updates::VeloxUpdateState::kDownloading) {
++      callback_.Run(UPDATING, 0, false, false, current.remote_velox_version, 0,
++                    std::u16string());
++      return;
++    }
++    if (current.state == velox::updates::VeloxUpdateState::kInstallPending ||
++        current.state == velox::updates::VeloxUpdateState::kInstalled ||
++        IsVeloxUpdateStaged()) {
++      callback_.Run(NEARLY_UPDATED, 0, false, false,
++                    current.remote_velox_version, 0, std::u16string());
++      return;
++    }
++
++    callback_.Run(CHECKING, 0, false, false, std::string(), 0,
++                  std::u16string());
++    CheckVeloxUpdateNow(base::BindOnce(&VersionUpdaterBasic::OnVeloxCheckDone,
++                                       weak_factory_.GetWeakPtr()));
+   }
++
++ private:
++  void OnVeloxCheckDone(velox::updates::VeloxUpdateStatus status) {
++    if (!callback_) {
++      return;
++    }
++    switch (status.state) {
++      case velox::updates::VeloxUpdateState::kNoUpdateAvailable:
++        callback_.Run(UPDATED, 0, false, false, std::string(), 0,
++                      std::u16string());
++        break;
++      case velox::updates::VeloxUpdateState::kUpdateAvailable:
++        callback_.Run(
++            DEFERRED, 0, false, false, status.remote_velox_version, 0,
++            base::UTF8ToUTF16("Velox " + status.remote_velox_version +
++                              " (Chromium " + status.remote_chromium_version +
++                              ") is available. Use the Update Velox button in "
++                              "the toolbar to verify and install."));
++        break;
++      case velox::updates::VeloxUpdateState::kDownloading:
++        callback_.Run(UPDATING, 0, false, false, status.remote_velox_version,
++                      0, std::u16string());
++        break;
++      case velox::updates::VeloxUpdateState::kInstallPending:
++      case velox::updates::VeloxUpdateState::kInstalled:
++        callback_.Run(NEARLY_UPDATED, 0, false, false,
++                      status.remote_velox_version, 0, std::u16string());
++        break;
++      case velox::updates::VeloxUpdateState::kUnavailable:
++        callback_.Run(DISABLED, 0, false, false, std::string(), 0,
++                      u"Update checking is unavailable in this build.");
++        break;
++      case velox::updates::VeloxUpdateState::kNotChecked:
++      case velox::updates::VeloxUpdateState::kChecking:
++        callback_.Run(CHECKING, 0, false, false, std::string(), 0,
++                      std::u16string());
++        break;
++      case velox::updates::VeloxUpdateState::kFailed:
++        callback_.Run(FAILED, 0, false, false, std::string(), 0,
++                      base::UTF8ToUTF16(status.last_error.empty()
++                                            ? "Update check failed."
++                                            : status.last_error));
++        break;
++    }
++  }
++
++  StatusCallback callback_;
++  base::WeakPtrFactory<VersionUpdaterBasic> weak_factory_;
+ };
+ 
+ }  // namespace
+diff --git a/chrome/browser/ui/webui/help/version_updater_win.cc b/chrome/browser/ui/webui/help/version_updater_win.cc
+--- a/chrome/browser/ui/webui/help/version_updater_win.cc
++++ b/chrome/browser/ui/webui/help/version_updater_win.cc
+@@ -6,34 +6,28 @@
+ 
+ #include <memory>
+ #include <string>
++#include <utility>
+ 
+ #include "base/functional/bind.h"
+ #include "base/memory/weak_ptr.h"
+-#include "base/task/thread_pool.h"
+-#include "base/win/win_util.h"
+-#include "chrome/browser/browser_process.h"
+-#include "chrome/browser/first_run/upgrade_util.h"
++#include "base/strings/utf_string_conversions.h"
+ #include "chrome/browser/google/google_update_win.h"
+-#include "chrome/grit/generated_resources.h"
++#include "chrome/browser/upgrade_detector/get_installed_version.h"
++#include "chrome/browser/velox/updates/velox_update_policy.h"
+ #include "content/public/browser/browser_thread.h"
+ #include "content/public/browser/web_contents.h"
+ #include "ui/aura/window.h"
+ #include "ui/aura/window_tree_host.h"
+-#include "ui/base/l10n/l10n_util.h"
+ #include "ui/gfx/native_widget_types.h"
+ 
+ namespace {
+ 
+-// Windows implementation of version update functionality, used by the WebUI
+-// About/Help page.
++// Windows implementation of version update functionality used on branded builds.
++// Maps Velox's verified manifest/download state to chrome://settings/help.
+ class VersionUpdaterWin : public VersionUpdater, public UpdateCheckDelegate {
+  public:
+-  // |owner_widget| is the parent widget hosting the update check UI. Any UI
+-  // needed to install an update (e.g., a UAC prompt for a system-level install)
+-  // will be parented to this widget. |owner_widget| may be given a value of
+-  // nullptr in which case the UAC prompt will be parented to the desktop.
+   explicit VersionUpdaterWin(gfx::AcceleratedWidget owner_widget)
+-      : owner_widget_(owner_widget), weak_factory_(this) {}
++      : weak_factory_(this) {}
+ 
+   VersionUpdaterWin(const VersionUpdaterWin&) = delete;
+   VersionUpdaterWin& operator=(const VersionUpdaterWin&) = delete;
+@@ -44,99 +38,82 @@
+   void CheckForUpdate(StatusCallback callback, PromoteCallback) override {
+     callback_ = std::move(callback);
+ 
+-    // VELOX standalone version is up to date.
+-    callback_.Run(UPDATED, 0, false, false, std::string(), 0,
++    const velox::updates::VeloxUpdateStatus current = GetVeloxUpdateStatus();
++    if (current.state == velox::updates::VeloxUpdateState::kDownloading) {
++      callback_.Run(UPDATING, 0, false, false, current.remote_velox_version, 0,
++                    std::u16string());
++      return;
++    }
++    if (current.state == velox::updates::VeloxUpdateState::kInstallPending ||
++        current.state == velox::updates::VeloxUpdateState::kInstalled ||
++        IsVeloxUpdateStaged()) {
++      callback_.Run(NEARLY_UPDATED, 0, false, false,
++                    current.remote_velox_version, 0, std::u16string());
++      return;
++    }
++
++    callback_.Run(CHECKING, 0, false, false, std::string(), 0,
+                   std::u16string());
++    CheckVeloxUpdateNow(base::BindOnce(&VersionUpdaterWin::OnVeloxCheckDone,
++                                       weak_factory_.GetWeakPtr()));
+   }
+ 
+   // UpdateCheckDelegate:
+-  void OnUpdateCheckComplete(const std::u16string& new_version) override {
++  void OnUpdateCheckComplete(const std::u16string& new_version) override {}
++  void OnUpgradeProgress(int progress,
++                         const std::u16string& new_version) override {}
++  void OnUpgradeComplete(const std::u16string& new_version) override {}
++  void OnError(GoogleUpdateErrorCode error_code,
++               const std::u16string& html_error_message,
++               const std::u16string& new_version) override {}
++
++ private:
++  void OnVeloxCheckDone(velox::updates::VeloxUpdateStatus status) {
+     DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+-    if (new_version.empty()) {
+-      // Google Update says that no new version is available. Check to see if a
+-      // restart is needed for a previously-applied update to take effect.
+-      base::ThreadPool::PostTaskAndReplyWithResult(
+-          FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+-          base::BindOnce(&upgrade_util::IsUpdatePendingRestart),
+-          base::BindOnce(&VersionUpdaterWin::OnPendingRestartCheck,
+-                         weak_factory_.GetWeakPtr()));
+-      // Early exit since callback_ will be Run in OnPendingRestartCheck.
++    if (!callback_) {
+       return;
+     }
+-
+-    // Notify the caller that the update is now beginning and initiate it.
+-    DoBeginUpdateCheck(true /* install_update_if_possible */);
+-    callback_.Run(UPDATING, 0, false, false, std::string(), 0,
+-                  std::u16string());
++    switch (status.state) {
++      case velox::updates::VeloxUpdateState::kNoUpdateAvailable:
++        callback_.Run(UPDATED, 0, false, false, std::string(), 0,
++                      std::u16string());
++        break;
++      case velox::updates::VeloxUpdateState::kUpdateAvailable:
++        callback_.Run(
++            DEFERRED, 0, false, false, status.remote_velox_version, 0,
++            base::UTF8ToUTF16("Velox " + status.remote_velox_version +
++                              " (Chromium " + status.remote_chromium_version +
++                              ") is available. Use the Update Velox button in "
++                              "the toolbar to verify and install."));
++        break;
++      case velox::updates::VeloxUpdateState::kDownloading:
++        callback_.Run(UPDATING, 0, false, false, status.remote_velox_version,
++                      0, std::u16string());
++        break;
++      case velox::updates::VeloxUpdateState::kInstallPending:
++      case velox::updates::VeloxUpdateState::kInstalled:
++        callback_.Run(NEARLY_UPDATED, 0, false, false,
++                      status.remote_velox_version, 0, std::u16string());
++        break;
++      case velox::updates::VeloxUpdateState::kUnavailable:
++        callback_.Run(DISABLED, 0, false, false, std::string(), 0,
++                      u"Update checking is unavailable in this build.");
++        break;
++      case velox::updates::VeloxUpdateState::kNotChecked:
++      case velox::updates::VeloxUpdateState::kChecking:
++        callback_.Run(CHECKING, 0, false, false, std::string(), 0,
++                      std::u16string());
++        break;
++      case velox::updates::VeloxUpdateState::kFailed:
++        callback_.Run(FAILED, 0, false, false, std::string(), 0,
++                      base::UTF8ToUTF16(status.last_error.empty()
++                                            ? "Update check failed."
++                                            : status.last_error));
++        break;
++    }
+   }
+ 
+-  void OnUpgradeProgress(int progress,
+-                         const std::u16string& new_version) override {
+-    DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+-    callback_.Run(UPDATING, progress, false, false, std::string(), 0,
+-                  std::u16string());
+-  }
+-
+-  void OnUpgradeComplete(const std::u16string& new_version) override {
+-    DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+-    callback_.Run(NEARLY_UPDATED, 0, false, false, std::string(), 0,
+-                  std::u16string());
+-  }
+-
+-  void OnError(GoogleUpdateErrorCode error_code,
+-               const std::u16string& html_error_message,
+-               const std::u16string& new_version) override {
+-    DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+-    std::u16string message;
+-    Status status = FAILED;
+-
+-    switch (error_code) {
+-      case GOOGLE_UPDATE_DISABLED_BY_POLICY:
+-        status = DISABLED_BY_ADMIN;
+-        message = l10n_util::GetStringUTF16(IDS_UPGRADE_DISABLED_BY_POLICY);
+-        break;
+-      case GOOGLE_UPDATE_DISABLED_BY_POLICY_AUTO_ONLY:
+-        status = DISABLED_BY_ADMIN;
+-        message =
+-            l10n_util::GetStringUTF16(IDS_UPGRADE_DISABLED_BY_POLICY_MANUAL);
+-        break;
+-      default:
+-        // html_error_message mentions error_code so don't combine messages.
+-        if (html_error_message.empty()) {
+-          message =
+-              l10n_util::GetStringFUTF16Int(IDS_UPGRADE_ERROR, error_code);
+-        } else {
+-          message = l10n_util::GetStringFUTF16(
+-              IDS_ABOUT_BOX_ERROR_DURING_UPDATE_CHECK, html_error_message);
+-        }
+-        break;
+-    }
+-    callback_.Run(status, 0, false, false, std::string(), 0, message);
+-  }
+-
+- private:
+-  void DoBeginUpdateCheck(bool install_update_if_possible) {
+-    // Disconnect from any previous attempts to avoid redundant callbacks.
+-    weak_factory_.InvalidateWeakPtrs();
+-    BeginUpdateCheck(g_browser_process->GetApplicationLocale(),
+-                     install_update_if_possible, owner_widget_,
+-                     weak_factory_.GetWeakPtr());
+-  }
+-
+-  // A task run on the UI thread with the result of checking for a pending
+-  // restart.
+-  void OnPendingRestartCheck(bool is_update_pending_restart) {
+-    callback_.Run(is_update_pending_restart ? NEARLY_UPDATED : UPDATED, 0,
+-                  false, false, std::string(), 0, std::u16string());
+-  }
+-
+-  // The widget owning the UI for the update check.
+-  gfx::AcceleratedWidget owner_widget_;
+-
+-  // Callback used to communicate update status to the client.
+   StatusCallback callback_;
+-
+-  // Used for callbacks.
+   base::WeakPtrFactory<VersionUpdaterWin> weak_factory_;
+ };
+ 
+@@ -144,18 +121,6 @@
+ 
+ std::unique_ptr<VersionUpdater> VersionUpdater::Create(
+     content::WebContents* web_contents) {
+-  // Retrieve the HWND for the browser window that is hosting the update check.
+-  // This will be used as the parent for a UAC prompt, if needed. It's possible
+-  // this this window will no longer have focus by the time UAC is needed. In
+-  // that case, the UAC prompt will appear in the taskbar and will require a
+-  // user click. This is the least surprising thing we can do for the user, and
+-  // is the intended behavior for Windows applications.
+-  // It's also possible that the browser window hosting the update check will
+-  // have been closed by the time the UAC prompt is needed. In this case, the
+-  // web contents may no longer be hosted in a window, leading either
+-  // GetTopLevelNativeWindow or GetHost to return null. Passing nullptr to
+-  // VersionUpdaterWin will then also cause the UAC prompt to appear in the task
+-  // bar.
+   gfx::NativeWindow window = web_contents->GetTopLevelNativeWindow();
+   aura::WindowTreeHost* window_tree_host = window ? window->GetHost() : nullptr;
+   return std::make_unique<VersionUpdaterWin>(
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -91,6 +91,8 @@
+ #include "chrome/browser/upgrade_detector/get_installed_version.h"
+ #include "chrome/browser/upgrade_detector/upgrade_detector.h"
+ #include "chrome/browser/upgrade_detector/upgrade_observer.h"
++#include "chrome/browser/velox/updates/velox_update_policy.h"
++#include "chrome/common/velox/velox_version_info.h"
+ #include "components/version_info/version_info.h"
+ #include "chrome/common/chrome_features.h"
+ #include "chrome/common/pref_names.h"
+@@ -336,15 +338,60 @@
+       title_label->SetFontList(title_label->font_list().Derive(
+           3, gfx::Font::NORMAL, gfx::Font::Weight::BOLD));
+ 
++      const velox::updates::VeloxUpdateStatus initial_status =
++          GetVeloxUpdateStatus();
++      std::u16string initial_status_text;
++      switch (initial_status.state) {
++        case velox::updates::VeloxUpdateState::kNoUpdateAvailable:
++          initial_status_text = u"Up to date — Velox " +
++                                base::UTF8ToUTF16(velox::GetVeloxAnnotatedVersion());
++          break;
++        case velox::updates::VeloxUpdateState::kUpdateAvailable:
++          initial_status_text =
++              u"Update available: Velox " +
++              base::UTF8ToUTF16(initial_status.remote_velox_version) +
++              u" (Chromium " +
++              base::UTF8ToUTF16(initial_status.remote_chromium_version) + u")";
++          break;
++        case velox::updates::VeloxUpdateState::kFailed:
++          initial_status_text =
++              u"Last check failed: " +
++              base::UTF8ToUTF16(initial_status.last_error.empty()
++                                    ? "Verification or network error."
++                                    : initial_status.last_error);
++          break;
++        case velox::updates::VeloxUpdateState::kUnavailable:
++          initial_status_text =
++              u"Update checking unavailable (" +
++              base::UTF8ToUTF16(velox::GetVeloxAnnotatedVersion()) + u")";
++          break;
++        case velox::updates::VeloxUpdateState::kChecking:
++          initial_status_text = u"Checking for signed updates...";
++          break;
++        case velox::updates::VeloxUpdateState::kDownloading:
++          initial_status_text = u"Downloading and verifying update...";
++          break;
++        case velox::updates::VeloxUpdateState::kInstallPending:
++        case velox::updates::VeloxUpdateState::kInstalled:
++          initial_status_text = u"Verified update staged — ready to relaunch.";
++          break;
++        case velox::updates::VeloxUpdateState::kNotChecked:
++          initial_status_text =
++              u"Velox " + base::UTF8ToUTF16(velox::GetVeloxAnnotatedVersion()) +
++              u" — Update status not checked yet.";
++          break;
++      }
++
+       // Status / Version
+       status_label_ = AddChildView(std::make_unique<views::Label>(
+-          u"Velox is up to date (Version 134.0 Ultra)",
+-          views::style::CONTEXT_LABEL, views::style::STYLE_SECONDARY));
++          initial_status_text, views::style::CONTEXT_LABEL,
++          views::style::STYLE_SECONDARY));
++      status_label_->SetMultiLine(true);
++      status_label_->SetMaximumWidth(320);
+       status_label_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+ 
+       auto* desc_label = AddChildView(std::make_unique<views::Label>(
+-          u"Official high-performance release with Velox Shield adblock, Opera "
+-          u"One tab islands, and ultra-smooth hardware acceleration enabled.",
++          u"Signed RSA-2048 manifest + SHA-256 update verification active.",
+           views::style::CONTEXT_LABEL, views::style::STYLE_DISABLED));
+       desc_label->SetMultiLine(true);
+       desc_label->SetMaximumWidth(320);
+@@ -376,19 +423,47 @@
+   }
+ 
+  private:
+-  static void PollAndRelaunchWhenStaged(int attempts_left) {
++  void PollAndRelaunchWhenStaged(int attempts_left) {
++    const velox::updates::VeloxUpdateStatus status = GetVeloxUpdateStatus();
+     if (IsVeloxUpdateStaged() ||
+-        (!IsVeloxUpdateInstalling() && attempts_left <= 0)) {
++        status.state == velox::updates::VeloxUpdateState::kInstallPending ||
++        status.state == velox::updates::VeloxUpdateState::kInstalled) {
+       chrome::AttemptRelaunch();
+       return;
+     }
+-    if (!IsVeloxUpdateInstalling()) {
+-      TriggerVeloxUpdateInstallIfNeeded();
++    if (status.state == velox::updates::VeloxUpdateState::kFailed ||
++        status.state == velox::updates::VeloxUpdateState::kUnavailable) {
++      if (status_label_) {
++        status_label_->SetText(
++            u"Update verification/install failed: " +
++            base::UTF8ToUTF16(status.last_error.empty()
++                                  ? "Rejected by security policy."
++                                  : status.last_error));
++      }
++      if (check_button_) {
++        check_button_->SetEnabled(true);
++        check_button_->SetText(u"Retry");
++        check_button_->SetCallback(base::BindRepeating(
++            &VeloxUpdateBubble::OnCheckClicked, base::Unretained(this)));
++      }
++      return;
++    }
++    if (!IsVeloxUpdateInstalling() && attempts_left <= 0) {
++      if (status_label_) {
++        status_label_->SetText(u"Update installation timed out or did not stage.");
++      }
++      if (check_button_) {
++        check_button_->SetEnabled(true);
++        check_button_->SetText(u"Retry");
++        check_button_->SetCallback(base::BindRepeating(
++            &VeloxUpdateBubble::OnCheckClicked, base::Unretained(this)));
++      }
++      return;
+     }
+     base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+         FROM_HERE,
+         base::BindOnce(&VeloxUpdateBubble::PollAndRelaunchWhenStaged,
+-                       attempts_left - 1),
++                       weak_factory_.GetWeakPtr(), attempts_left - 1),
+         base::Milliseconds(500));
+   }
+ 
+@@ -404,7 +479,8 @@
+     }
+     if (status_label_) {
+       status_label_->SetText(
+-          u"⚡ Downloading & staging update... Velox will restart automatically!");
++          u"Verifying signature, hash & installer... Velox will restart if "
++          u"verification succeeds.");
+     }
+     PollAndRelaunchWhenStaged(240);
+   }
+@@ -421,16 +497,16 @@
+       return;
+     }
+     check_button_->SetEnabled(false);
+-    status_label_->SetText(u"Connecting to GitHub...");
+-    GetInstalledVersion(base::BindOnce(
+-        &VeloxUpdateBubble::OnInstalledVersionChecked, weak_factory_.GetWeakPtr()));
+-  }
+-
+-  void OnInstalledVersionChecked(InstalledAndCriticalVersion versions) {
+-    if (versions.installed_version.IsValid() &&
+-        versions.installed_version.CompareTo(version_info::GetVersion()) > 0) {
++    status_label_->SetText(u"Checking signed GitHub manifest...");
++    CheckVeloxUpdateNow(base::BindOnce(&VeloxUpdateBubble::OnVeloxUpdateChecked,
++                                       weak_factory_.GetWeakPtr()));
++  }
++
++  void OnVeloxUpdateChecked(velox::updates::VeloxUpdateStatus status) {
++    if (status.state == velox::updates::VeloxUpdateState::kInstallPending ||
++        status.state == velox::updates::VeloxUpdateState::kInstalled) {
+       if (status_label_) {
+-        status_label_->SetText(u"🚀 A new Velox update is ready!");
++        status_label_->SetText(u"Verified update staged — ready to relaunch.");
+       }
+       if (check_button_) {
+         check_button_->SetEnabled(true);
+@@ -438,18 +514,53 @@
+         check_button_->SetCallback(base::BindRepeating(
+             &VeloxUpdateBubble::OnRelaunchClicked, base::Unretained(this)));
+       }
+-    } else {
++      return;
++    }
++
++    if (status.state == velox::updates::VeloxUpdateState::kUpdateAvailable) {
++      if (status_label_) {
++        status_label_->SetText(
++            u"Update ready to verify & install: Velox " +
++            base::UTF8ToUTF16(status.remote_velox_version) +
++            u" (Chromium " +
++            base::UTF8ToUTF16(status.remote_chromium_version) + u")");
++      }
++      if (check_button_) {
++        check_button_->SetEnabled(true);
++        check_button_->SetText(u"Download & Install");
++        check_button_->SetCallback(base::BindRepeating(
++            &VeloxUpdateBubble::OnRelaunchClicked, base::Unretained(this)));
++      }
++      return;
++    }
++
++    if (status.state == velox::updates::VeloxUpdateState::kNoUpdateAvailable) {
+       OnCheckCompleted();
++      return;
++    }
++
++    if (status_label_) {
++      status_label_->SetText(
++          u"Update check failed: " +
++          base::UTF8ToUTF16(status.last_error.empty()
++                                ? "Could not verify remote update manifest."
++                                : status.last_error));
++    }
++    if (check_button_) {
++      check_button_->SetEnabled(true);
++      check_button_->SetText(u"Retry");
+     }
+   }
+ 
+   void OnCheckCompleted() {
+     if (status_label_) {
+-      status_label_->SetText(u"✨ Velox is up to date! (Latest Release)");
++      status_label_->SetText(
++          u"Up to date — Velox " +
++          base::UTF8ToUTF16(velox::GetVeloxAnnotatedVersion()));
+     }
+     if (check_button_) {
+       check_button_->SetEnabled(true);
+-      check_button_->SetText(u"Up to Date");
++      check_button_->SetText(u"Check for Updates");
+     }
+   }
+ 
+diff --git a/chrome/common/velox/velox_build_metadata.h b/chrome/common/velox/velox_build_metadata.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/common/velox/velox_build_metadata.h
+@@ -0,0 +1,15 @@
++// Generated by scripts/generate_build_info.py. Do not edit manually.
++#ifndef CHROME_COMMON_VELOX_VELOX_BUILD_METADATA_H_
++#define CHROME_COMMON_VELOX_VELOX_BUILD_METADATA_H_
++
++namespace velox {
++
++inline constexpr char kVeloxVersion[] = "0.11.0";
++inline constexpr char kVeloxChannel[] = "experimental";
++inline constexpr char kVeloxGitCommit[] = "1146bcc1571e-dirty";
++inline constexpr char kChromiumUpstreamVersion[] = "134.0.6998.178";
++inline constexpr char kChromiumUpstreamCommit[] = "81fef1e264547cc88c9450117b091ea5798a5adf";
++
++}  // namespace velox
++
++#endif  // CHROME_COMMON_VELOX_VELOX_BUILD_METADATA_H_
+diff --git a/chrome/common/velox/velox_version_info.h b/chrome/common/velox/velox_version_info.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/common/velox/velox_version_info.h
+@@ -0,0 +1,32 @@
++// Copyright 2026 The VELOX Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_COMMON_VELOX_VELOX_VERSION_INFO_H_
++#define CHROME_COMMON_VELOX_VELOX_VERSION_INFO_H_
++
++#include <string>
++
++#include "base/version.h"
++
++namespace velox {
++
++// Returns the Velox product version (independent of upstream Chromium).
++base::Version GetVeloxVersion();
++std::string GetVeloxVersionString();
++std::string GetVeloxChannel();
++std::string GetVeloxGitCommit();
++
++// Returns the verified upstream Chromium engine version compiled into this build.
++std::string GetChromiumUpstreamVersion();
++std::string GetChromiumUpstreamCommit();
++
++// Returns "0.11.0 (Chromium 134.0.6998.178)".
++std::string GetVeloxAnnotatedVersion();
++
++// Returns a traceable build revision combining Chromium LASTCHANGE and Velox commit.
++std::string GetVeloxBuildRevision();
++
++}  // namespace velox
++
++#endif  // CHROME_COMMON_VELOX_VELOX_VERSION_INFO_H_
+diff --git a/chrome/common/velox/velox_version_info.cc b/chrome/common/velox/velox_version_info.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/common/velox/velox_version_info.cc
+@@ -0,0 +1,52 @@
++// Copyright 2026 The VELOX Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/common/velox/velox_version_info.h"
++
++#include <string>
++
++#include "chrome/common/velox/velox_build_metadata.h"
++#include "components/version_info/version_info.h"
++
++namespace velox {
++
++base::Version GetVeloxVersion() {
++  return base::Version(kVeloxVersion);
++}
++
++std::string GetVeloxVersionString() {
++  return std::string(kVeloxVersion);
++}
++
++std::string GetVeloxChannel() {
++  return std::string(kVeloxChannel);
++}
++
++std::string GetVeloxGitCommit() {
++  return std::string(kVeloxGitCommit);
++}
++
++std::string GetChromiumUpstreamVersion() {
++  return std::string(version_info::GetVersionNumber());
++}
++
++std::string GetChromiumUpstreamCommit() {
++  return std::string(kChromiumUpstreamCommit);
++}
++
++std::string GetVeloxAnnotatedVersion() {
++  return std::string(kVeloxVersion) + " (Chromium " +
++         GetChromiumUpstreamVersion() + ")";
++}
++
++std::string GetVeloxBuildRevision() {
++  std::string last_change(version_info::GetLastChange());
++  if (last_change.empty() ||
++      last_change.rfind("0000000000000000", 0) == 0) {
++    last_change = std::string(kChromiumUpstreamCommit);
++  }
++  return last_change + " (Velox " + std::string(kVeloxGitCommit) + ")";
++}
++
++}  // namespace velox
+diff --git a/chrome/browser/velox/updates/velox_update_policy.h b/chrome/browser/velox/updates/velox_update_policy.h
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/velox/updates/velox_update_policy.h
+@@ -0,0 +1,114 @@
++// Copyright 2026 The VELOX Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_VELOX_UPDATES_VELOX_UPDATE_POLICY_H_
++#define CHROME_BROWSER_VELOX_UPDATES_VELOX_UPDATE_POLICY_H_
++
++#include <stdint.h>
++
++#include <string>
++#include <string_view>
++
++#include "base/containers/span.h"
++#include "base/files/file.h"
++#include "base/files/file_path.h"
++#include "base/time/time.h"
++#include "base/version.h"
++
++namespace velox::updates {
++
++// DER SubjectPublicKeyInfo for the RSA-2048 Velox release-manifest signing
++// key. The corresponding private key remains in the release operator's
++// certificate store and is never included in the source tree.
++inline constexpr char kVeloxManifestPublicKeyInfoHex[] =
++    "30820122300D06092A864886F70D01010105000382010F003082010A0282010100"
++    "BFDECD01714BCF685AB0381DCE1840091AE65D6977E1A8328E0B7FF4FDC0D4958"
++    "4302E9182816E52B448112295FD002ED8D19D3BC7424B6CB41E7BBB6430703C82"
++    "9DEA18563B2C19326505E2FA718ABE0994F17C5FB634590E5490E7D64373421CEE6"
++    "AAD661B31F4DD565A01FBD50FF431C193C95895EFCC0F73F7E4BF8932ED449AF77"
++    "A65E24EC9CBB2398F09501041898999F0773224740791DB7D2E7710E2216F692C5"
++    "04F8E4AC37705342AEE9E2918DBC83FFE95460F68B52F50A49D82E4A13EEC83D33"
++    "D4DCA17FE0FB488F51D5F0449880B34B29B7FA5F559A4C9C5ECC8DB58CB7B5D247"
++    "E8B0A78596CBF061C407BB557265480AF86FE3836CF3DA547850203010001";
++
++inline constexpr char kVeloxManifestUrlBase[] =
++    "https://raw.githubusercontent.com/okinamo-o/Velox/main/dist/version.json";
++inline constexpr char kTrustedDownloadUrlPrefix[] =
++    "https://github.com/okinamo-o/Velox/releases/download/";
++
++// Production Authenticode leaf signer certificate SHA-256 allowlist.
++// Once a trusted public CA code-signing certificate is provisioned for official
++// Velox releases, pin its uppercase hex SHA-256 fingerprint here.
++base::span<const std::string_view> GetProductionSignerCertSha256Allowlist();
++
++// Development/test self-signed Authenticode certificate SHA-256 allowlist.
++// Permitted ONLY when !version_info::IsOfficialBuild().
++base::span<const std::string_view> GetDevSignerCertSha256Allowlist();
++
++enum class VeloxUpdateState {
++  kUnavailable,
++  kNotChecked,
++  kChecking,
++  kNoUpdateAvailable,
++  kUpdateAvailable,
++  kDownloading,
++  kInstallPending,
++  kInstalled,
++  kFailed,
++};
++
++struct VeloxUpdateStatus {
++  VeloxUpdateState state = VeloxUpdateState::kNotChecked;
++  std::string remote_velox_version;
++  std::string remote_chromium_version;
++  std::string last_error;
++  base::Time last_checked_time;
++  bool manifest_verified = false;
++  bool artifact_verified = false;
++};
++
++struct VeloxVerifiedArtifact {
++  std::string velox_version;
++  std::string chromium_version;
++  std::string artifact_type;
++  std::string download_url;
++  std::string sha256;
++  int64_t size_bytes = 0;
++  std::string expected_signer_cert_sha256;
++};
++
++bool IsValidSha256Hex(std::string_view hash);
++bool IsTrustedDownloadUrl(std::string_view url);
++bool VerifyManifestSignature(std::string_view payload,
++                             std::string_view base64_signature);
++
++std::string BuildCanonicalPayloadV2(std::string_view velox_version,
++                                    std::string_view chromium_version,
++                                    std::string_view artifact_type,
++                                    std::string_view download_url,
++                                    std::string_view sha256);
++
++bool ParseAndVerifyManifestJson(std::string_view json_str,
++                                  std::string_view artifact_type,
++                                  const base::Version& current_velox_version,
++                                  VeloxVerifiedArtifact* out_artifact,
++                                  bool* out_is_newer,
++                                  std::string* out_error);
++
++std::string ComputeBytesSha256Hex(base::span<const uint8_t> bytes);
++bool VerifyOpenFileSha256(base::File* file, std::string_view expected_sha256);
++bool VerifyFileSha256(const base::FilePath& file_path,
++                      std::string_view expected_sha256);
++
++bool EvaluateWindowsCertificatePolicy(long win_verify_trust_status,
++                                      std::string_view leaf_cert_sha256,
++                                      bool is_official_build,
++                                      bool is_wine,
++                                      std::string* out_error);
++
++std::string FormatUpdateStateForLog(VeloxUpdateState state);
++
++}  // namespace velox::updates
++
++#endif  // CHROME_BROWSER_VELOX_UPDATES_VELOX_UPDATE_POLICY_H_
+diff --git a/chrome/browser/velox/updates/velox_update_policy.cc b/chrome/browser/velox/updates/velox_update_policy.cc
+new file mode 100644
+--- /dev/null
++++ b/chrome/browser/velox/updates/velox_update_policy.cc
+@@ -0,0 +1,407 @@
++// Copyright 2026 The VELOX Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/velox/updates/velox_update_policy.h"
++
++#include <array>
++#include <optional>
++#include <vector>
++
++#include "base/base64.h"
++#include "base/containers/span.h"
++#include "base/json/json_reader.h"
++#include "base/logging.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
++#include "base/values.h"
++#include "crypto/secure_hash.h"
++#include "crypto/signature_verifier.h"
++
++namespace velox::updates {
++
++namespace {
++
++// CN=VELOX Test Code Signing, O=The VELOX Authors (dev-only allowlist).
++constexpr std::array<std::string_view, 2> kDevSignerCertSha256Allowlist = {
++    "F8528AB1C84595CD2C054945F0DCEC4A6EBA4092CBBFE4920ABFBE9A45CB2C85",
++    "256D6133AAFDA8B8957579F5871B3C97D617D679EBF32B0C9A3C8B96D105F8C1",
++};
++
++constexpr long kStatusSuccess = 0L;
++constexpr long kStatusProviderUnknown = static_cast<long>(0x800B0001L);
++constexpr long kStatusNoSignature = static_cast<long>(0x800B0100L);
++constexpr long kStatusUntrustedRoot = static_cast<long>(0x800B0109L);
++
++bool ContainsCertHash(base::span<const std::string_view> allowlist,
++                      std::string_view cert_sha256) {
++  if (!IsValidSha256Hex(cert_sha256)) {
++    return false;
++  }
++  for (std::string_view allowed : allowlist) {
++    if (base::EqualsCaseInsensitiveASCII(cert_sha256, allowed)) {
++      return true;
++    }
++  }
++  return false;
++}
++
++bool IsLegacyV1VeloxM134Version(const base::Version& legacy_ver) {
++  const auto& c = legacy_ver.components();
++  if (c.size() < 3) {
++    return false;
++  }
++  if (c[0] < 134) {
++    return true;
++  }
++  if (c[0] == 134 && c[1] == 0 && c[2] <= 6998) {
++    return true;
++  }
++  return false;
++}
++
++}  // namespace
++
++base::span<const std::string_view> GetProductionSignerCertSha256Allowlist() {
++  return {};
++}
++
++base::span<const std::string_view> GetDevSignerCertSha256Allowlist() {
++  return kDevSignerCertSha256Allowlist;
++}
++
++bool IsValidSha256Hex(std::string_view hash) {
++  if (hash.size() != 64) {
++    return false;
++  }
++  for (char c : hash) {
++    if (!base::IsHexDigit(c)) {
++      return false;
++    }
++  }
++  return true;
++}
++
++bool IsTrustedDownloadUrl(std::string_view url) {
++  if (!base::StartsWith(url, kTrustedDownloadUrlPrefix,
++                        base::CompareCase::SENSITIVE)) {
++    return false;
++  }
++  std::string_view suffix = url.substr(sizeof(kTrustedDownloadUrlPrefix) - 1);
++  if (suffix.empty() || suffix.find('/') == std::string_view::npos) {
++    return false;
++  }
++  for (unsigned char ch : url) {
++    if (ch <= 0x20 || ch == '\\' || ch == '@' || ch == '?' || ch == '#') {
++      return false;
++    }
++  }
++  if (url.find("..") != std::string_view::npos) {
++    return false;
++  }
++  return true;
++}
++
++bool VerifyManifestSignature(std::string_view payload,
++                             std::string_view base64_signature) {
++  if (base64_signature.size() != 344) {
++    LOG(ERROR) << "SECURITY ERROR: Invalid RSA-2048 signature length.";
++    return false;
++  }
++  std::optional<std::vector<uint8_t>> signature_bytes =
++      base::Base64Decode(base64_signature);
++  std::vector<uint8_t> public_key_info;
++  if (!signature_bytes || signature_bytes->size() != 256 ||
++      !base::HexStringToBytes(kVeloxManifestPublicKeyInfoHex,
++                              &public_key_info)) {
++    LOG(ERROR) << "SECURITY ERROR: Manifest signature decoding failed.";
++    return false;
++  }
++
++  crypto::SignatureVerifier verifier;
++  if (!verifier.VerifyInit(crypto::SignatureVerifier::RSA_PKCS1_SHA256,
++                           *signature_bytes, public_key_info)) {
++    LOG(ERROR) << "SECURITY ERROR: Manifest signature verifier init failed.";
++    return false;
++  }
++  verifier.VerifyUpdate(base::as_byte_span(payload));
++  if (!verifier.VerifyFinal()) {
++    LOG(ERROR) << "SECURITY ERROR: Manifest RSA-2048 signature mismatch.";
++    return false;
++  }
++  return true;
++}
++
++std::string BuildCanonicalPayloadV2(std::string_view velox_version,
++                                    std::string_view chromium_version,
++                                    std::string_view artifact_type,
++                                    std::string_view download_url,
++                                    std::string_view sha256) {
++  std::string payload = "v2|";
++  payload.append(velox_version);
++  payload.push_back('|');
++  payload.append(chromium_version);
++  payload.push_back('|');
++  payload.append(artifact_type);
++  payload.push_back('|');
++  payload.append(download_url);
++  payload.push_back('|');
++  payload.append(sha256);
++  return payload;
++}
++
++bool ParseAndVerifyManifestJson(std::string_view json_str,
++                                  std::string_view artifact_type,
++                                  const base::Version& current_velox_version,
++                                  VeloxVerifiedArtifact* out_artifact,
++                                  bool* out_is_newer,
++                                  std::string* out_error) {
++  *out_is_newer = false;
++  out_error->clear();
++
++  std::optional<base::Value> parsed = base::JSONReader::Read(json_str);
++  if (!parsed || !parsed->is_dict()) {
++    *out_error = "Update manifest JSON could not be parsed.";
++    return false;
++  }
++
++  const base::Value::Dict& root = parsed->GetDict();
++  const int schema_version = root.FindInt("schema_version").value_or(1);
++
++  const base::Value::Dict* artifact_dict = root.FindDict(artifact_type);
++  if (!artifact_dict) {
++    *out_error = "Manifest does not contain requested artifact section.";
++    return false;
++  }
++
++  const std::string* download_url = artifact_dict->FindString("download_url");
++  const std::string* sha256 = artifact_dict->FindString("sha256");
++  const std::string* sig = artifact_dict->FindString("signature");
++  if (!sig && schema_version < 2 && artifact_type == "installer") {
++    sig = root.FindString("signature");
++  }
++
++  if (!download_url || !sha256 || !sig || !IsTrustedDownloadUrl(*download_url) ||
++      !IsValidSha256Hex(*sha256)) {
++    *out_error = "Manifest artifact metadata or signature is missing or invalid.";
++    return false;
++  }
++
++  if (schema_version >= 2) {
++    const std::string* remote_velox_str = root.FindString("velox_version");
++    const std::string* remote_chromium_str = root.FindString("chromium_version");
++    if (!remote_velox_str || !remote_chromium_str) {
++      *out_error = "Manifest v2 missing velox_version or chromium_version.";
++      return false;
++    }
++    base::Version remote_velox_ver(*remote_velox_str);
++    base::Version remote_chromium_ver(*remote_chromium_str);
++    if (!remote_velox_ver.IsValid() || !remote_chromium_ver.IsValid()) {
++      *out_error = "Manifest v2 contains malformed version strings.";
++      return false;
++    }
++
++    std::string payload = BuildCanonicalPayloadV2(
++        *remote_velox_str, *remote_chromium_str, artifact_type, *download_url,
++        *sha256);
++    if (!VerifyManifestSignature(payload, *sig)) {
++      *out_error = "Manifest RSA-2048 signature verification failed.";
++      return false;
++    }
++
++    out_artifact->velox_version = *remote_velox_str;
++    out_artifact->chromium_version = *remote_chromium_str;
++    out_artifact->artifact_type = std::string(artifact_type);
++    out_artifact->download_url = *download_url;
++    out_artifact->sha256 = *sha256;
++    if (auto size_double = artifact_dict->FindDouble("size_bytes")) {
++      out_artifact->size_bytes = static_cast<int64_t>(*size_double);
++    }
++    if (const std::string* signer_sha =
++            artifact_dict->FindString("signer_cert_sha256")) {
++      out_artifact->expected_signer_cert_sha256 = *signer_sha;
++    }
++
++    *out_is_newer = current_velox_version.IsValid() &&
++                    remote_velox_ver.CompareTo(current_velox_version) > 0;
++    return true;
++  }
++
++  // Legacy v1 manifests only sign installer payloads ("version|url|sha256").
++  if (artifact_type != "installer") {
++    *out_error =
++        "Manifest schema v1 lacks cryptographic signature for portable package.";
++    return false;
++  }
++
++  const std::string* legacy_ver_str = root.FindString("version");
++  if (!legacy_ver_str) {
++    *out_error = "Manifest missing version field.";
++    return false;
++  }
++  base::Version legacy_ver(*legacy_ver_str);
++  if (!legacy_ver.IsValid()) {
++    *out_error = "Manifest contains invalid version field.";
++    return false;
++  }
++
++  std::string legacy_payload =
++      *legacy_ver_str + "|" + *download_url + "|" + *sha256;
++  if (!VerifyManifestSignature(legacy_payload, *sig)) {
++    *out_error = "Legacy manifest RSA-2048 signature verification failed.";
++    return false;
++  }
++
++  out_artifact->velox_version = *legacy_ver_str;
++  out_artifact->chromium_version = *legacy_ver_str;
++  out_artifact->artifact_type = "installer";
++  out_artifact->download_url = *download_url;
++  out_artifact->sha256 = *sha256;
++
++  // Legacy pre-split releases used 134.0.6998.x. Treat <= 134.0.6998.* as not
++  // newer than decoupled Velox builds so updating never loops or downgrades.
++  *out_is_newer = !IsLegacyV1VeloxM134Version(legacy_ver);
++  return true;
++}
++
++std::string ComputeBytesSha256Hex(base::span<const uint8_t> bytes) {
++  auto hasher = crypto::SecureHash::Create(crypto::SecureHash::SHA256);
++  hasher->Update(bytes);
++  std::array<uint8_t, 32> digest{};
++  hasher->Finish(digest);
++  return base::HexEncode(digest);
++}
++
++bool VerifyOpenFileSha256(base::File* file, std::string_view expected_sha256) {
++  if (!file || !file->IsValid() || !IsValidSha256Hex(expected_sha256)) {
++    return false;
++  }
++  if (file->Seek(base::File::FROM_BEGIN, 0) != 0) {
++    return false;
++  }
++
++  auto hasher = crypto::SecureHash::Create(crypto::SecureHash::SHA256);
++  std::vector<uint8_t> buffer(64 * 1024);
++  while (true) {
++    std::optional<size_t> bytes_read =
++        file->ReadAtCurrentPos(base::as_writable_byte_span(buffer));
++    if (!bytes_read.has_value()) {
++      return false;
++    }
++    if (*bytes_read == 0) {
++      break;
++    }
++    hasher->Update(base::span(buffer).first(*bytes_read));
++  }
++
++  std::array<uint8_t, 32> digest{};
++  hasher->Finish(digest);
++  std::string actual_hex = base::HexEncode(digest);
++  bool matches = base::EqualsCaseInsensitiveASCII(actual_hex, expected_sha256);
++  if (!matches) {
++    LOG(ERROR) << "SECURITY ERROR: Artifact SHA-256 mismatch. Expected="
++               << expected_sha256 << " Actual=" << actual_hex;
++  }
++  return matches;
++}
++
++bool VerifyFileSha256(const base::FilePath& file_path,
++                      std::string_view expected_sha256) {
++  if (!IsValidSha256Hex(expected_sha256)) {
++    return false;
++  }
++  base::File file(file_path, base::File::FLAG_OPEN | base::File::FLAG_READ);
++  return VerifyOpenFileSha256(&file, expected_sha256);
++}
++
++bool EvaluateWindowsCertificatePolicy(long win_verify_trust_status,
++                                      std::string_view leaf_cert_sha256,
++                                      bool is_official_build,
++                                      bool is_wine,
++                                      std::string* out_error) {
++  out_error->clear();
++
++  if (win_verify_trust_status == kStatusNoSignature) {
++    *out_error = "Update package is unsigned (TRUST_E_NOSIGNATURE).";
++    return false;
++  }
++
++  if (is_wine) {
++    if (!leaf_cert_sha256.empty()) {
++      const bool in_prod = ContainsCertHash(
++          GetProductionSignerCertSha256Allowlist(), leaf_cert_sha256);
++      const bool in_dev =
++          !is_official_build &&
++          ContainsCertHash(GetDevSignerCertSha256Allowlist(), leaf_cert_sha256);
++      if (in_prod || in_dev) {
++        return true;
++      }
++      *out_error =
++          "Update package signer certificate is not in the Velox allowlist.";
++      return false;
++    }
++    if (!is_official_build &&
++        win_verify_trust_status >= kStatusProviderUnknown &&
++        win_verify_trust_status <= static_cast<long>(0x800B0003L)) {
++      LOG(WARNING) << "Wine Authenticode provider unavailable in developer "
++                      "build; continuing only because RSA manifest and "
++                      "SHA-256 succeeded.";
++      return true;
++    }
++    *out_error = "Wine update Authenticode policy rejected package.";
++    return false;
++  }
++
++  if (!IsValidSha256Hex(leaf_cert_sha256)) {
++    *out_error = "Could not extract valid signer certificate fingerprint.";
++    return false;
++  }
++
++  const bool in_prod = ContainsCertHash(GetProductionSignerCertSha256Allowlist(),
++                                        leaf_cert_sha256);
++  const bool in_dev =
++      !is_official_build &&
++      ContainsCertHash(GetDevSignerCertSha256Allowlist(), leaf_cert_sha256);
++
++  if (win_verify_trust_status == kStatusSuccess) {
++    if (in_prod || in_dev) {
++      return true;
++    }
++    *out_error =
++        "Update signed by an unexpected or unpinned certificate authority.";
++    return false;
++  }
++
++  if (win_verify_trust_status == kStatusUntrustedRoot && !is_official_build &&
++      in_dev) {
++    return true;
++  }
++
++  *out_error = "Update Authenticode validation failed or root is untrusted.";
++  return false;
++}
++
++std::string FormatUpdateStateForLog(VeloxUpdateState state) {
++  switch (state) {
++    case VeloxUpdateState::kUnavailable:
++      return "unavailable";
++    case VeloxUpdateState::kNotChecked:
++      return "not_checked";
++    case VeloxUpdateState::kChecking:
++      return "checking";
++    case VeloxUpdateState::kNoUpdateAvailable:
++      return "no_update_available";
++    case VeloxUpdateState::kUpdateAvailable:
++      return "update_available";
++    case VeloxUpdateState::kDownloading:
++      return "downloading";
++    case VeloxUpdateState::kInstallPending:
++      return "install_pending";
++    case VeloxUpdateState::kInstalled:
++      return "installed";
++    case VeloxUpdateState::kFailed:
++      return "failed";
++  }
++}
++
++}  // namespace velox::updates

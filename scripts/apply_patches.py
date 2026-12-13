@@ -17,6 +17,7 @@ CUMULATIVE_UI_PATCHES = {
     "0008-velox-shield-ad-tracker-blocking-and-fingerprint-randomization.patch",
     "0010-velox-new-tab-page-branding.patch",
     "0011-ram-optimization-memory-saver-and-lifecycle-tuning.patch",
+    "0013-privacy-search-defaults-and-clean-about-status.patch",
     "0014-velox-welcome-tour-and-onboarding-experience.patch",
     "0016-velox-tab-islands-glowing-ui-and-update-detector.patch",
     "0017-fix-incognito-teardown-and-observer-lifecycle.patch",
@@ -31,6 +32,9 @@ CUMULATIVE_UI_PATCHES = {
     "0026-velox-customizable-ntp-widgets-studio.patch",
     "0027-velox-domain-keyed-fingerprint-farbling.patch",
     "0028-velox-startup-performance-optimizations.patch",
+    "0029-velox-phase1-frame-autohide-mpo-and-ui-smoothness.patch",
+    "0030-velox-phases2-5-engine-scroll-farbling-ui-and-ntp-smoothness.patch",
+    "0031-velox-phase1-security-version-and-updater-hardening.patch",
 }
 
 def get_repo_root():

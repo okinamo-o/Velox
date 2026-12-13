@@ -72,6 +72,7 @@ is_component_build = false
 symbol_level = 0
 blink_symbol_level = 0
 v8_symbol_level = 0
+use_dummy_lastchange = false
 
 # Strip non-critical subsystems to reduce build time & attack surface
 enable_nacl = false
