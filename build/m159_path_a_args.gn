@@ -1,0 +1,42 @@
+# Velox Browser — Chromium 159 Path A Validation GN Configuration (Win64 / VS 2022 Fallback)
+#
+# Conservative non-official validation config tailored for:
+#   - Host OS: Windows 10 Pro 22H2 (15.80 GB RAM, i7-14700F 20C/28T)
+#   - Toolchain: VS Build Tools 2022 (VC143, session DEPOT_TOOLS_WIN_TOOLCHAIN=0)
+#   - SDK: Windows 11 SDK 10.0.28000.0 + Debugging Tools (>= 10.0.26100.3323)
+#
+# Recommended Ninja invocation once gn gen is authorized (avoid concurrent heavy apps):
+#   autoninja -C out/PathA -j 4 chrome
+#   (Scale at most to -j 6 only if RAM / commit headroom stays comfortable.)
+
+target_os = "win"
+target_cpu = "x64"
+
+# Keep memory and link pressure minimal for 15.8 GB RAM validation.
+is_debug = false
+is_official_build = false
+is_component_build = false
+dcheck_always_on = false
+symbol_level = 0
+blink_symbol_level = 0
+use_thin_lto = false
+chrome_pgo_phase = 0
+concurrent_links = 1
+
+# Preserve traceable Velox build metadata without dummy LASTCHANGE overrides.
+use_dummy_lastchange = false
+
+# Velox branding, media, and privacy build flags.
+proprietary_codecs = true
+ffmpeg_branding = "Chrome"
+enable_widevine = true
+enable_reporting = false
+use_official_google_api_keys = false
+treat_warnings_as_errors = false
+
+# Removed M134 flags intentionally omitted:
+#   - enable_nacl (removed upstream in M159)
+#   - v8_symbol_level (removed upstream in M159)
+#
+# Safe diagnostic fallback ONLY if VS 2022 VC143 hits a Clang header-module edge case:
+#   use_clang_modules = false
