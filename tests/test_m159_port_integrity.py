@@ -195,6 +195,9 @@ MODIFIED_FILES = [
     "components/components_chromium_strings.grd",
     "components/embedder_support/user_agent_utils.cc",
     "components/performance_manager/user_tuning/prefs.cc",
+    "components/regional_capabilities/regional_capabilities_utils.cc",
+    "components/regional_capabilities/regional_capabilities_utils.h",
+    "components/regional_capabilities/regional_capabilities_utils_unittest.cc",
     "components/search_engines/template_url_prepopulate_data.cc",
     "components/tabs/public/tab_context_menu_command.h",
     "content/browser/picture_in_picture/video_picture_in_picture_window_controller_impl.cc",
@@ -254,6 +257,7 @@ GENERATED_HEADER_PATTERNS = (
     re.compile(r"^build/util/LASTCHANGE_commit_position\.h$"),
     re.compile(r"^chrome/updater/app/server/win/updater_legacy_idl\.h$"),
     re.compile(r"^third_party/search_engines_data/resources/definitions/prepopulated_engines\.h$"),
+    re.compile(r"^third_party/search_engines_data/resources/definitions/regional_settings\.h$"),
     re.compile(r"\.pbzero\.h$"),
     re.compile(r"^third_party/blink/renderer/bindings/(?:core|modules)/v8/v8_[^/]+\.h$"),
     re.compile(r"^third_party/blink/renderer/platform/runtime_enabled_features\.h$"),
@@ -410,6 +414,43 @@ class TestM159PortIntegrity(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn('"//ui/base/mojom"', frame_velox_gn)
         self.assertNotIn('"//ui/base/mojom:ui_base_types"', frame_velox_gn)
+
+    def test_durable_duckduckgo_regional_override_in_m159(self):
+        utils_h = (
+            M159_SRC / "components" / "regional_capabilities" / "regional_capabilities_utils.h"
+        ).read_text(encoding="utf-8")
+        self.assertIn("BuildDuckDuckGoFirstSearchEngines", utils_h)
+
+        utils_cc = (
+            M159_SRC / "components" / "regional_capabilities" / "regional_capabilities_utils.cc"
+        ).read_text(encoding="utf-8")
+        for token in (
+            "BuildDuckDuckGoFirstSearchEngines",
+            'CountryId("US")',
+            "CountryId()",
+            "&TemplateURLPrepopulateData::duckduckgo",
+            "duckduckgo.id",
+            "GetRegionalSettings(country_id)",
+        ):
+            self.assertIn(token, utils_cc, f"Missing {token!r} in regional_capabilities_utils.cc")
+
+        prepop_cc = (
+            M159_SRC / "components" / "search_engines" / "template_url_prepopulate_data.cc"
+        ).read_text(encoding="utf-8")
+        self.assertIn("GetPrepopulatedFallbackSearch", prepop_cc)
+        fallback_section = prepop_cc[prepop_cc.index("GetPrepopulatedFallbackSearch"):]
+        self.assertIn("duckduckgo.id", fallback_section)
+
+        utils_test = (
+            M159_SRC / "components" / "regional_capabilities" / "regional_capabilities_utils_unittest.cc"
+        ).read_text(encoding="utf-8")
+        for test_name in (
+            "VeloxBuildDuckDuckGoFirstSearchEngines_UpstreamAndIdempotent",
+            "VeloxUsAndAliasedTerritoryPlaceDuckDuckGoFirst",
+            "VeloxZzDefaultAndAliasedTerritoryPlaceDuckDuckGoFirst",
+            "VeloxUnrelatedRegionsRemainUnchanged",
+        ):
+            self.assertIn(test_name, utils_test, f"Missing regression test {test_name}")
 
 
 if __name__ == "__main__":
