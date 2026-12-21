@@ -5,9 +5,9 @@
 #   - Toolchain: VS Build Tools 2022 (VC143, session DEPOT_TOOLS_WIN_TOOLCHAIN=0)
 #   - SDK: Windows 11 SDK 10.0.28000.0 + Debugging Tools (>= 10.0.26100.3323)
 #
-# Recommended Ninja invocation once gn gen is authorized (avoid concurrent heavy apps):
-#   autoninja -C out/PathA -j 4 chrome
-#   (Scale at most to -j 6 only if RAM / commit headroom stays comfortable.)
+# Recommended Ninja invocation on 15.8 GB RAM (keep concurrent_links = 1):
+#   autoninja -C out/PathA -j 1 chrome
+#   (Avoid high parallelism on 16 GB hosts to prevent commit exhaustion.)
 
 target_os = "win"
 target_cpu = "x64"

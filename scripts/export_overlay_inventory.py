@@ -9,6 +9,8 @@ import json
 import subprocess
 from pathlib import Path
 
+from velox_target import add_target_argument, resolve_target
+
 
 def classify_file(path: str, adds: int, dels: int, is_new: bool) -> str:
     norm = path.replace("\\", "/")
@@ -27,9 +29,9 @@ def classify_file(path: str, adds: int, dels: int, is_new: bool) -> str:
     return "heavy_ui_surfaces"
 
 
-def collect_inventory(src_dir: Path) -> dict:
+def collect_inventory(src_dir: Path, base_ref: str = "HEAD") -> dict:
     numstat = subprocess.run(
-        ["git", "-C", str(src_dir), "diff", "--numstat", "HEAD"],
+        ["git", "-C", str(src_dir), "diff", "--numstat", base_ref],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -101,16 +103,18 @@ def collect_inventory(src_dir: Path) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Export Velox thin-overlay inventory")
+    add_target_argument(parser)
     parser.add_argument("--json", default=None, help="Optional JSON output path")
     args = parser.parse_args()
 
-    repo_root = Path(__file__).resolve().parent.parent
-    data = collect_inventory(repo_root / "src")
+    target = resolve_target(args.target)
+    base_ref = target.upstream_commit if target.name == "m159" else "HEAD"
+    data = collect_inventory(target.src_dir, base_ref=base_ref)
 
     if args.json:
         Path(args.json).write_text(json.dumps(data, indent=2), encoding="utf-8")
 
-    print("=== Velox Overlay Inventory (vs upstream src/ HEAD) ===")
+    print(f"=== Velox Overlay Inventory [{target.name}] (vs {base_ref[:12]}) ===")
     for cat, info in data["summary"].items():
         print(
             f"  {cat:20s}: {info['file_count']:3d} files | "

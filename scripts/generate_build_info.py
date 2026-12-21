@@ -1,22 +1,16 @@
 #!/usr/bin/env python3
 """
-Generates deterministic Velox build metadata header from VELOX_VERSION,
-outer Velox git state, and src/build/util/LASTCHANGE.
+Verifies or generates deterministic Velox build metadata header from
+VELOX_VERSION, outer Velox git state, and <target>/build/util/LASTCHANGE.
+
+Safety: --check is strictly read-only. Writing requires explicit --write.
 """
 
+import argparse
 from pathlib import Path
 import subprocess
 
-
-def parse_kv_file(path: Path) -> dict[str, str]:
-    data: dict[str, str] = {}
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        data[key.strip()] = value.strip()
-    return data
+from velox_target import add_target_argument, parse_kv_file, resolve_target
 
 
 def get_velox_git_commit(repo_root: Path) -> str:
@@ -45,23 +39,32 @@ def escape_cpp(value: str) -> str:
 
 
 def main() -> int:
-    repo_root = Path(__file__).resolve().parent.parent
-    velox_version_file = repo_root / "VELOX_VERSION"
-    chrome_version_file = repo_root / "src" / "chrome" / "VERSION"
-    lastchange_file = repo_root / "src" / "build" / "util" / "LASTCHANGE"
-    out_header = repo_root / "src" / "chrome" / "common" / "velox" / "velox_build_metadata.h"
+    parser = argparse.ArgumentParser(
+        description="Verify (--check) or generate (--write) velox_build_metadata.h"
+    )
+    add_target_argument(parser)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument(
+        "--check",
+        action="store_true",
+        help="Read-only consistency check against existing velox_build_metadata.h",
+    )
+    mode.add_argument(
+        "--write",
+        action="store_true",
+        help="Explicitly write velox_build_metadata.h for the selected target",
+    )
+    args = parser.parse_args()
 
-    vv = parse_kv_file(velox_version_file)
+    target = resolve_target(args.target)
+    chrome_version_file = target.src_dir / "chrome" / "VERSION"
+    lastchange_file = target.src_dir / "build" / "util" / "LASTCHANGE"
+    out_header = target.src_dir / "chrome" / "common" / "velox" / "velox_build_metadata.h"
+
     cv = parse_kv_file(chrome_version_file) if chrome_version_file.exists() else {}
     lc = parse_kv_file(lastchange_file) if lastchange_file.exists() else {}
 
-    velox_version = (
-        f"{vv['VELOX_MAJOR']}.{vv['VELOX_MINOR']}.{vv['VELOX_PATCH']}"
-    )
-    velox_channel = vv.get("VELOX_CHANNEL", "experimental")
-    velox_commit = get_velox_git_commit(repo_root)
-
-    chromium_version = vv.get("CHROMIUM_UPSTREAM_VERSION")
+    chromium_version = target.upstream_version
     if cv:
         actual_cv = (
             f"{cv.get('MAJOR', '0')}.{cv.get('MINOR', '0')}."
@@ -69,30 +72,53 @@ def main() -> int:
         )
         if chromium_version and chromium_version != actual_cv:
             raise ValueError(
-                f"VELOX_VERSION CHROMIUM_UPSTREAM_VERSION ({chromium_version}) "
-                f"does not match src/chrome/VERSION ({actual_cv})"
+                f"Target {target.name} upstream version ({chromium_version}) "
+                f"does not match {chrome_version_file} ({actual_cv})"
             )
         chromium_version = actual_cv
 
-    chromium_commit = vv.get("CHROMIUM_UPSTREAM_COMMIT", "")
+    chromium_commit = target.upstream_commit
     if lc.get("LASTCHANGE"):
         lc_hash = lc["LASTCHANGE"].split("-", 1)[0]
         if chromium_commit and lc_hash and chromium_commit != lc_hash:
             raise ValueError(
-                f"VELOX_VERSION CHROMIUM_UPSTREAM_COMMIT ({chromium_commit}) "
-                f"does not match src/build/util/LASTCHANGE ({lc_hash})"
+                f"Target {target.name} upstream commit ({chromium_commit}) "
+                f"does not match {lastchange_file} ({lc_hash})"
             )
         if not chromium_commit:
             chromium_commit = lc_hash
 
+    if args.check:
+        if not out_header.is_file():
+            print(f"ERROR: Missing metadata header: {out_header}")
+            return 1
+        text = out_header.read_text(encoding="utf-8")
+        expected_tokens = (
+            f'kVeloxVersion[] = "{escape_cpp(target.velox_version)}"',
+            f'kVeloxChannel[] = "{escape_cpp(target.velox_channel)}"',
+            f'kChromiumUpstreamVersion[] = "{escape_cpp(chromium_version)}"',
+            f'"{escape_cpp(chromium_commit)}"',
+        )
+        missing = [tok for tok in expected_tokens if tok not in text]
+        if missing:
+            print(f"ERROR: Metadata header {out_header} missing expected tokens: {missing}")
+            return 1
+        print(
+            f"Metadata check PASSED [{target.name}]: {out_header} "
+            f"(Velox {target.velox_version} [{target.velox_channel}], "
+            f"Chromium {chromium_version} [{chromium_commit[:12]}])"
+        )
+        return 0
+
+    velox_commit = get_velox_git_commit(target.repo_root)
     out_header.parent.mkdir(parents=True, exist_ok=True)
     header_content = (
         "// Generated by scripts/generate_build_info.py. Do not edit manually.\n"
         "#ifndef CHROME_COMMON_VELOX_VELOX_BUILD_METADATA_H_\n"
         "#define CHROME_COMMON_VELOX_VELOX_BUILD_METADATA_H_\n\n"
         "namespace velox {\n\n"
-        f'inline constexpr char kVeloxVersion[] = "{escape_cpp(velox_version)}";\n'
-        f'inline constexpr char kVeloxChannel[] = "{escape_cpp(velox_channel)}";\n'
+        f'inline constexpr char kVeloxVersion[] = "{escape_cpp(target.velox_version)}";\n'
+        f'inline constexpr char kVeloxChannel[] = "{escape_cpp(target.velox_channel)}";\n'
         f'inline constexpr char kVeloxGitCommit[] = "{escape_cpp(velox_commit)}";\n'
         f'inline constexpr char kChromiumUpstreamVersion[] = "{escape_cpp(chromium_version)}";\n'
         f'inline constexpr char kChromiumUpstreamCommit[] = "{escape_cpp(chromium_commit)}";\n\n'
@@ -101,8 +127,9 @@ def main() -> int:
     )
     out_header.write_text(header_content, encoding="utf-8", newline="\n")
     print(
-        f"Generated {out_header} (Velox {velox_version} [{velox_channel}] "
-        f"git={velox_commit}, Chromium {chromium_version} [{chromium_commit[:12]}])"
+        f"Generated {out_header} (target={target.name}, Velox {target.velox_version} "
+        f"[{target.velox_channel}] git={velox_commit}, "
+        f"Chromium {chromium_version} [{chromium_commit[:12]}])"
     )
     return 0
 

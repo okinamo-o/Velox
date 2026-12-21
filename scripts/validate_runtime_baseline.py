@@ -174,11 +174,14 @@ $out | ConvertTo-Json -Depth 4
 
 
 def main() -> int:
+    from velox_target import add_target_argument, resolve_target
+
     parser = argparse.ArgumentParser(description="Validate live Velox runtime baseline")
+    add_target_argument(parser)
     parser.add_argument(
         "--chrome-exe",
-        default=r"d:\Velox\src\out\Default\chrome.exe",
-        help="Path to chrome.exe binary",
+        default=None,
+        help="Path to chrome.exe binary (defaults to resolved target out_dir/chrome.exe)",
     )
     parser.add_argument(
         "--port", type=int, default=9231, help="Remote debugging port"
@@ -190,7 +193,8 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    chrome_exe = Path(args.chrome_exe)
+    target = resolve_target(args.target)
+    chrome_exe = Path(args.chrome_exe) if args.chrome_exe else target.chrome_exe
     if not chrome_exe.exists():
         print(f"ERROR: Binary not found: {chrome_exe}")
         return 1

@@ -11,17 +11,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+from velox_target import add_target_argument, parse_kv_file, resolve_target
+
 CHROMIUM_GIT_URL = "https://chromium.googlesource.com/chromium/src.git"
-
-
-def parse_kv_file(path: Path) -> dict[str, str]:
-    data: dict[str, str] = {}
-    for line in path.read_text(encoding="utf-8").splitlines():
-        s = line.strip()
-        if s and not s.startswith("#") and "=" in s:
-            k, v = s.split("=", 1)
-            data[k.strip()] = v.strip()
-    return data
 
 
 def get_remote_latest_milestone() -> tuple[int, str]:
@@ -51,6 +43,7 @@ def get_remote_latest_milestone() -> tuple[int, str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Check Velox Chromium upstream status")
+    add_target_argument(parser)
     parser.add_argument("--offline", action="store_true", help="Verify local metadata only")
     parser.add_argument(
         "--fail-if-behind-milestones",
@@ -60,23 +53,20 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    repo_root = Path(__file__).resolve().parent.parent
-    vv = parse_kv_file(repo_root / "VELOX_VERSION")
-    cv = parse_kv_file(repo_root / "src" / "chrome" / "VERSION")
-    lc = parse_kv_file(repo_root / "src" / "build" / "util" / "LASTCHANGE")
+    target = resolve_target(args.target)
+    cv = parse_kv_file(target.src_dir / "chrome" / "VERSION")
+    lc = parse_kv_file(target.src_dir / "build" / "util" / "LASTCHANGE")
 
-    velox_ver = f"{vv['VELOX_MAJOR']}.{vv['VELOX_MINOR']}.{vv['VELOX_PATCH']}"
-    recorded_cr = vv["CHROMIUM_UPSTREAM_VERSION"]
     actual_cr = f"{cv['MAJOR']}.{cv['MINOR']}.{cv['BUILD']}.{cv['PATCH']}"
-    recorded_sha = vv["CHROMIUM_UPSTREAM_COMMIT"]
     actual_sha = lc.get("LASTCHANGE", "").split("-", 1)[0]
 
-    print(f"Velox Version          : {velox_ver} ({vv.get('VELOX_CHANNEL', 'unknown')})")
-    print(f"Recorded Chromium Base : {recorded_cr} ({recorded_sha})")
-    print(f"Actual src/chrome/VER  : {actual_cr} ({actual_sha})")
+    print(f"Target                 : {target.name} ({target.src_dir})")
+    print(f"Velox Version          : {target.velox_version} ({target.velox_channel})")
+    print(f"Recorded Chromium Base : {target.upstream_version} ({target.upstream_commit})")
+    print(f"Actual chrome/VERSION  : {actual_cr} ({actual_sha})")
 
-    if recorded_cr != actual_cr or recorded_sha != actual_sha:
-        print("ERROR: VELOX_VERSION metadata diverges from src/chrome/VERSION or LASTCHANGE!")
+    if target.upstream_version != actual_cr or target.upstream_commit != actual_sha:
+        print("ERROR: VELOX_VERSION metadata diverges from chrome/VERSION or LASTCHANGE!")
         return 1
 
     if args.offline:

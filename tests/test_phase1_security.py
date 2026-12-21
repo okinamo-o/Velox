@@ -12,27 +12,40 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT / "scripts"))
+from velox_target import resolve_target
+
+
+def _get_target():
+    return resolve_target(repo_root=REPO_ROOT)
 
 
 class TestPhase1VersionAndBuildIntegrity(unittest.TestCase):
     def test_chromium_version_truthful_and_velox_version_separated(self):
-        chrome_ver = (REPO_ROOT / "src" / "chrome" / "VERSION").read_text(encoding="utf-8")
-        self.assertIn("MAJOR=134", chrome_ver)
-        self.assertIn("MINOR=0", chrome_ver)
-        self.assertIn("BUILD=6998", chrome_ver)
-        self.assertIn("PATCH=178", chrome_ver)
+        target = _get_target()
+        major, minor, build, patch = target.upstream_version.split(".")
+
+        chrome_ver = (target.src_dir / "chrome" / "VERSION").read_text(encoding="utf-8")
+        self.assertIn(f"MAJOR={major}", chrome_ver)
+        self.assertIn(f"MINOR={minor}", chrome_ver)
+        self.assertIn(f"BUILD={build}", chrome_ver)
+        self.assertIn(f"PATCH={patch}", chrome_ver)
 
         velox_ver = (REPO_ROOT / "VELOX_VERSION").read_text(encoding="utf-8")
         self.assertIn("VELOX_MAJOR=", velox_ver)
-        self.assertIn("CHROMIUM_UPSTREAM_VERSION=134.0.6998.178", velox_ver)
+        self.assertIn("CHROMIUM_UPSTREAM_VERSION=159.0.8154.59", velox_ver)
         self.assertIn(
-            "CHROMIUM_UPSTREAM_COMMIT=81fef1e264547cc88c9450117b091ea5798a5adf",
+            "CHROMIUM_UPSTREAM_COMMIT=feb46ee808abee961e9321277b70b55697d3f8ad",
+            velox_ver,
+        )
+        self.assertIn("VELOX_LEGACY_M134_VERSION=134.0.6998.178", velox_ver)
+        self.assertIn(
+            "VELOX_LEGACY_M134_COMMIT=81fef1e264547cc88c9450117b091ea5798a5adf",
             velox_ver,
         )
 
         meta_h = (
-            REPO_ROOT
-            / "src"
+            target.src_dir
             / "chrome"
             / "common"
             / "velox"
@@ -40,29 +53,23 @@ class TestPhase1VersionAndBuildIntegrity(unittest.TestCase):
         )
         self.assertTrue(meta_h.exists())
         meta_text = meta_h.read_text(encoding="utf-8")
-        self.assertIn('kChromiumUpstreamVersion[] = "134.0.6998.178"', meta_text)
         self.assertIn(
-            'kChromiumUpstreamCommit[] = "81fef1e264547cc88c9450117b091ea5798a5adf"',
-            meta_text,
+            f'kChromiumUpstreamVersion[] = "{target.upstream_version}"', meta_text
         )
+        self.assertIn(target.upstream_commit, meta_text)
 
     def test_args_gn_disables_dummy_lastchange(self):
-        args_gn = (REPO_ROOT / "src" / "out" / "Default" / "args.gn").read_text(
-            encoding="utf-8"
-        )
+        target = _get_target()
+        args_gn = (target.out_dir / "args.gn").read_text(encoding="utf-8")
         self.assertIn("use_dummy_lastchange = false", args_gn)
 
-        release_gn = (REPO_ROOT / "build" / "release_args.gn").read_text(
-            encoding="utf-8"
-        )
+        release_gn = target.release_args_template.read_text(encoding="utf-8")
         self.assertIn("use_dummy_lastchange = false", release_gn)
 
     def test_generated_version_info_values_non_zero_revision(self):
+        target = _get_target()
         viv_h = (
-            REPO_ROOT
-            / "src"
-            / "out"
-            / "Default"
+            target.out_dir
             / "gen"
             / "base"
             / "version_info"
@@ -70,16 +77,16 @@ class TestPhase1VersionAndBuildIntegrity(unittest.TestCase):
         )
         self.assertTrue(viv_h.exists())
         text = viv_h.read_text(encoding="utf-8")
-        self.assertIn('#define PRODUCT_VERSION "134.0.6998.178"', text)
-        self.assertIn("81fef1e264547cc88c9450117b091ea5798a5adf", text)
+        self.assertIn(f'#define PRODUCT_VERSION "{target.upstream_version}"', text)
+        self.assertIn(target.upstream_commit, text)
         self.assertNotIn("0000000000000000000000000000000000000000", text)
 
 
 class TestPhase1UpdaterHardening(unittest.TestCase):
     def test_windows_policy_and_updater_reject_unsigned_and_unpinned(self):
+        target = _get_target()
         policy_cc = (
-            REPO_ROOT
-            / "src"
+            target.src_dir
             / "chrome"
             / "browser"
             / "velox"
@@ -87,8 +94,7 @@ class TestPhase1UpdaterHardening(unittest.TestCase):
             / "velox_update_policy.cc"
         ).read_text(encoding="utf-8")
         win_cc = (
-            REPO_ROOT
-            / "src"
+            target.src_dir
             / "chrome"
             / "browser"
             / "upgrade_detector"
@@ -108,9 +114,9 @@ class TestPhase1UpdaterHardening(unittest.TestCase):
         self.assertNotIn("status == (LONG)0x800B0100L", win_cc)
 
     def test_linux_updater_never_executes_remote_shell_script(self):
+        target = _get_target()
         linux_cc = (
-            REPO_ROOT
-            / "src"
+            target.src_dir
             / "chrome"
             / "browser"
             / "upgrade_detector"
@@ -124,9 +130,9 @@ class TestPhase1UpdaterHardening(unittest.TestCase):
         self.assertIn("ParseAndVerifyManifestJson", linux_cc)
 
     def test_velox_linux_script_embeds_exact_spki_key(self):
+        target = _get_target()
         policy_h = (
-            REPO_ROOT
-            / "src"
+            target.src_dir
             / "chrome"
             / "browser"
             / "velox"
@@ -211,9 +217,9 @@ class TestPhase1UpdaterHardening(unittest.TestCase):
         self.assertFalse(ok_wrong_pin)
 
     def test_truthful_ui_and_help_status(self):
+        target = _get_target()
         basic_cc = (
-            REPO_ROOT
-            / "src"
+            target.src_dir
             / "chrome"
             / "browser"
             / "ui"
@@ -222,8 +228,7 @@ class TestPhase1UpdaterHardening(unittest.TestCase):
             / "version_updater_basic.cc"
         ).read_text(encoding="utf-8")
         win_updater_cc = (
-            REPO_ROOT
-            / "src"
+            target.src_dir
             / "chrome"
             / "browser"
             / "ui"
@@ -232,8 +237,7 @@ class TestPhase1UpdaterHardening(unittest.TestCase):
             / "version_updater_win.cc"
         ).read_text(encoding="utf-8")
         toolbar_cc = (
-            REPO_ROOT
-            / "src"
+            target.src_dir
             / "chrome"
             / "browser"
             / "ui"
@@ -243,8 +247,7 @@ class TestPhase1UpdaterHardening(unittest.TestCase):
             / "velox_update_views.cc"
         ).read_text(encoding="utf-8")
         perf_cc = (
-            REPO_ROOT
-            / "src"
+            target.src_dir
             / "chrome"
             / "browser"
             / "ui"

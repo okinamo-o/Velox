@@ -1,8 +1,12 @@
 # VELOX — Engineering Status & Phase Checkpoints
 
-> **Current Status**: ALL PHASES (Phase 0 through Phase 10) — **VERIFIED**  
-> **Last Updated**: 2026-09-27  
-> **Active Focus**: Ready for Manual User Verification & Browser Launch  
+> **Active Development Target (Promoted 2026-12-21):** Chromium **M159** (`159.0.8154.59`, `feb46ee808abee961e9321277b70b55697d3f8ad`) at `D:\Velox\chromium-159\src` (`out/PathA`), branch `velox-159-phase1-workspaces`, milestone tag `velox-m159-workspaces-phase3d-closed` (`6ae0960a94`, Workspaces Phases 1–3D **`COMPLETE WITH DOCUMENTED LIMITATIONS`**).  
+> **Legacy / Rollback Target:** Chromium **M134** (`134.0.6998.178`, `81fef1e264547cc88c9450117b091ea5798a5adf`) preserved frozen at `D:\Velox\src` (`out/Default`) and backed up on physical drive `E:\VeloxBackups\m134-rollback-20261221\`. Select explicitly via `--target m134` or `VELOX_TARGET=m134`.  
+> **M134 Historical Release Record Below:** Preserved verbatim for rollback and audit reference (`main` remains at `a73f2e5`).
+
+> **Historical M134 Status**: ALL PHASES (Phase 0 through Phase 10) — **VERIFIED**  
+> **Last Updated**: 2026-12-21  
+> **Active Focus**: M159 outer-repo promotion complete; M159 non-workspace parity & release packaging gate remains pending before cutting an M159 release installer.  
 
 ---
 
