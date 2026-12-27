@@ -17,7 +17,7 @@ import xml.etree.ElementTree as ET
 REPO_ROOT = Path(__file__).resolve().parent.parent
 M159_SRC = REPO_ROOT / "chromium-159" / "src"
 M134_SRC = REPO_ROOT / "src"
-EXPECTED_OUTER_MAIN = "a73f2e5ec2b41200f149c14245517d8a76fa41fb"
+EXPECTED_OUTER_MAIN_ANCESTOR = "a73f2e5ec2b41200f149c14245517d8a76fa41fb"
 
 ADDED_FILES = [
     "chrome/browser/resources/new_tab_page/icons/velox_dunes.jpg",
@@ -398,11 +398,23 @@ class TestM159PortIntegrity(unittest.TestCase):
         m134_ver = (M134_SRC / "chrome" / "VERSION").read_text(encoding="utf-8").strip().splitlines()
         self.assertEqual(m134_ver[0], "MAJOR=134")
 
-        outer_main = subprocess.check_output(
-            ["git", "-C", str(REPO_ROOT), "rev-parse", "main"],
-            text=True,
-        ).strip()
-        self.assertEqual(outer_main, EXPECTED_OUTER_MAIN)
+        is_ancestor = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(REPO_ROOT),
+                "merge-base",
+                "--is-ancestor",
+                EXPECTED_OUTER_MAIN_ANCESTOR,
+                "main",
+            ],
+            check=False,
+        )
+        self.assertEqual(
+            is_ancestor.returncode,
+            0,
+            f"Expected pre-promotion main {EXPECTED_OUTER_MAIN_ANCESTOR} to remain an ancestor of main",
+        )
 
         win10_doc = (REPO_ROOT / "docs" / "windows10-m159-compatibility.md").read_text(encoding="utf-8")
         for heading in ("### Verdict 1:", "### Verdict 2:", "### Verdict 3:"):
