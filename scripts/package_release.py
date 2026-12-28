@@ -9,9 +9,11 @@ release version manifest.
 """
 
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import sys
 import zipfile
@@ -180,13 +182,24 @@ def main() -> int:
         with open(manifest_file, "r", encoding="utf-8") as f:
             manifest = json.load(f)
         manifest["version"] = version
+        manifest["release_date"] = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        if "release_notes_url" in manifest:
+            manifest["release_notes_url"] = re.sub(
+                r"/tag/v[^/]+$", f"/tag/v{version}", manifest["release_notes_url"]
+            )
         if installer_h:
-            manifest.setdefault("platforms", {}).setdefault("win_x64", {})
-            manifest["platforms"]["win_x64"]["sha256"] = installer_h
-            manifest["platforms"]["win_x64"]["size_bytes"] = installer_sz
+            win_x64 = manifest.setdefault("platforms", {}).setdefault("win_x64", {})
+            if "installer_url" in win_x64:
+                win_x64["installer_url"] = re.sub(
+                    r"/download/v[^/]+/",
+                    f"/download/v{version}/",
+                    win_x64["installer_url"],
+                )
+            win_x64["sha256"] = installer_h
+            win_x64["size_bytes"] = installer_sz
         with open(manifest_file, "w", encoding="utf-8") as f:
             json.dump(manifest, f, indent=2)
-        print("[SUCCESS] Updated releases/version.json with latest checksums.")
+        print("[SUCCESS] Updated releases/version.json with latest metadata & checksums.")
 
     generate_checksum_manifests(out_dir)
 
