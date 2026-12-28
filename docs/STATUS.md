@@ -1,12 +1,15 @@
 # VELOX — Engineering Status & Phase Checkpoints
 
-> **Active Development Target (Promoted 2026-12-21):** Chromium **M159** (`159.0.8154.59`, `feb46ee808abee961e9321277b70b55697d3f8ad`) at `D:\Velox\chromium-159\src` (`out/PathA`), branch `velox-159-phase1-workspaces`, milestone tag `velox-m159-workspaces-phase3d-closed` (`6ae0960a94`, Workspaces Phases 1–3D **`COMPLETE WITH DOCUMENTED LIMITATIONS`**).  
-> **Legacy / Rollback Target:** Chromium **M134** (`134.0.6998.178`, `81fef1e264547cc88c9450117b091ea5798a5adf`) preserved frozen at `D:\Velox\src` (`out/Default`) and backed up on physical drive `E:\VeloxBackups\m134-rollback-20261221\`. Select explicitly via `--target m134` or `VELOX_TARGET=m134`.  
-> **M134 Historical Release Record Below:** Preserved verbatim for rollback and audit reference (`main` remains at `a73f2e5`).
+> **Active Release Status (2026-12-28 — Velox M159 Complete, Live Installed & Packaged):**
+> - **Active Target:** Chromium **M159** (`159.0.8154.59`, `feb46ee808abee961e9321277b70b55697d3f8ad`) at `D:\Velox\chromium-159\src` (`out/PathA`), branch `velox-159-phase1-workspaces` @ `86a29da55d` (milestone tag `velox-m159-v159.0.8154.59`; earlier Workspaces milestone tag `velox-m159-workspaces-phase3d-closed` @ `6ae0960a94`).
+> - **Completed Since 2026-12-21:** Durable DuckDuckGo regional override, full feature parity & NTP/UI polish, Super-PiP fallback, cross-space tab-close fix (`cc54f943e0`), RAM optimization suite — Space-aware lazy restore, 10-min inactive Space auto-unload, disabled preloading/spare renderer, and 4-tab process sharing (`d81dc1c817`), `chrome://discards` null-`SiteEngagementService` crash fix (`cfa7a1a034`), 1:1 square Win32 app icon (`ea137308fd`, `86a29da55d`), enhanced active-tab contrast & top cyan indicator (`1a027ffb61`), and `disable_fieldtrial_testing_config = true` hardening for shipping `build/release_args.gn`.
+> - **Live Verification & Packaging:** Live everyday Velox matches `out/PathA` (`86a29da55d`) byte-for-byte; Google sign-in persistence and 10-minute inactive Space auto-unload verified live by user. Release artifacts packaged in `D:\Velox\releases\` (`velox_installer.exe` `176.55 MB`, `velox-v159.0.8154.59-win-x64-portable.zip` `202.11 MB`, `SHA256SUMS.txt`, `SHA512SUMS.txt`, and synced `version.json`). Outer-repo tests passed (`27/27`).
+> - **Legacy / Rollback Target:** Chromium **M134** (`134.0.6998.178`, `81fef1e264547cc88c9450117b091ea5798a5adf`) remains preserved frozen at `D:\Velox\src` (`out/Default`) and selectable via `--target m134` or `VELOX_TARGET=m134`. External rollback backups remain intact on physical drive `E:\VeloxBackups\`.
+> **M134 Historical Release Record Below:** Preserved verbatim for rollback and audit reference.
 
-> **Historical M134 Status**: ALL PHASES (Phase 0 through Phase 10) — **VERIFIED**  
-> **Last Updated**: 2026-12-21  
-> **Active Focus**: M159 outer-repo promotion complete; M159 non-workspace parity & release packaging gate remains pending before cutting an M159 release installer.  
+> **Historical M134 Status**: ALL PHASES (Phase 0 through Phase 10) — **VERIFIED**
+> **Last Updated**: 2026-12-28
+> **Active Focus**: M159 v159.0.8154.59 complete, installed live, verified, and packaged; optional public code signing remains for external distribution.
 
 ---
 
