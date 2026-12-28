@@ -164,25 +164,78 @@ class TestPhase1UpdaterHardening(unittest.TestCase):
         self.assertTrue(dist_manifest.exists())
         data = json.loads(dist_manifest.read_text(encoding="utf-8"))
         installer = data["installer"]
-        valid_payload = (
-            f"{data['version']}|{installer['download_url']}|{installer['sha256']}"
-        )
-        self.assertTrue(
-            check_update.verify_manifest_rsa_signature(
-                valid_payload, installer["signature"]
+        schema_version = int(data.get("schema_version", 1))
+        if schema_version >= 2:
+            valid_v2_installer = (
+                f"v2|{data['velox_version']}|{data['chromium_version']}"
+                f"|installer|{installer['download_url']}|{installer['sha256']}"
             )
-        )
-        tampered_payload = (
-            f"{data['version']}|https://evil.example/payload.exe|{installer['sha256']}"
-        )
-        self.assertFalse(
-            check_update.verify_manifest_rsa_signature(
-                tampered_payload, installer["signature"]
+            self.assertTrue(
+                check_update.verify_manifest_rsa_signature(
+                    valid_v2_installer, installer["signature"]
+                )
             )
-        )
-        self.assertFalse(
-            check_update.verify_manifest_rsa_signature(valid_payload, "")
-        )
+            tampered_v2 = (
+                f"v2|{data['velox_version']}|{data['chromium_version']}"
+                f"|installer|https://evil.example/payload.exe|{installer['sha256']}"
+            )
+            self.assertFalse(
+                check_update.verify_manifest_rsa_signature(
+                    tampered_v2, installer["signature"]
+                )
+            )
+            self.assertFalse(
+                check_update.verify_manifest_rsa_signature(valid_v2_installer, "")
+            )
+            portable = data.get("portable")
+            if portable:
+                valid_v2_portable = (
+                    f"v2|{data['velox_version']}|{data['chromium_version']}"
+                    f"|portable|{portable['download_url']}|{portable['sha256']}"
+                )
+                self.assertTrue(
+                    check_update.verify_manifest_rsa_signature(
+                        valid_v2_portable, portable["signature"]
+                    )
+                )
+            # Also verify legacy M134 v1 top-level migration signature when present.
+            if data.get("version") and data.get("signature"):
+                valid_v1 = (
+                    f"{data['version']}|{installer['download_url']}|{installer['sha256']}"
+                )
+                self.assertTrue(
+                    check_update.verify_manifest_rsa_signature(
+                        valid_v1, data["signature"]
+                    )
+                )
+                tampered_v1 = (
+                    f"{data['version']}|https://evil.example/payload.exe|{installer['sha256']}"
+                )
+                self.assertFalse(
+                    check_update.verify_manifest_rsa_signature(
+                        tampered_v1, data["signature"]
+                    )
+                )
+        else:
+            valid_payload = (
+                f"{data['version']}|{installer['download_url']}|{installer['sha256']}"
+            )
+            self.assertTrue(
+                check_update.verify_manifest_rsa_signature(
+                    valid_payload, installer["signature"]
+                )
+            )
+            tampered_payload = (
+                f"{data['version']}|https://evil.example/payload.exe|{installer['sha256']}"
+            )
+            self.assertFalse(
+                check_update.verify_manifest_rsa_signature(
+                    tampered_payload, installer["signature"]
+                )
+            )
+            self.assertFalse(
+                check_update.verify_manifest_rsa_signature(valid_payload, "")
+            )
 
     def test_sign_binaries_certificate_pinning(self):
         sys.path.insert(0, str(REPO_ROOT / "scripts"))
