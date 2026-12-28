@@ -1,164 +1,133 @@
 <div align="center">
 
-# ⚡ VELOX BROWSER
+<img src="branding/assets/velox_logo_512.png" alt="Velox Browser Logo" width="96" height="96" />
 
-### The Ultra-Fast, Shielded Web Browser
+# VELOX BROWSER
 
-[![Release](https://img.shields.io/github/v/release/okinamo-o/Velox?color=00f0ff&label=Release&style=for-the-badge)](https://github.com/okinamo-o/Velox/releases)
-[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-a855f7?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/okinamo-o/Velox/releases)
-[![License](https://img.shields.io/badge/License-BSD%203--Clause-10b981?style=for-the-badge)](LICENSE)
-[![Chromium](https://img.shields.io/badge/Engine-Chromium%20134%20Ultra-blue?style=for-the-badge&logo=googlechrome)](https://chromium.googlesource.com/chromium/src)
+### Fast, Light, and Focused — Built on Chromium 159
+
+[![Release](https://img.shields.io/github/v/release/okinamo-o/Velox?color=38bdf8&label=Release&style=for-the-badge)](https://github.com/okinamo-o/Velox/releases)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-1e293b?style=for-the-badge&logo=windows&logoColor=38bdf8)](https://github.com/okinamo-o/Velox/releases)
+[![License](https://img.shields.io/badge/License-BSD%203--Clause-0ea5e9?style=for-the-badge)](LICENSE)
+[![Engine](https://img.shields.io/badge/Engine-Chromium%20159.0.8154.59-0f172a?style=for-the-badge&logo=googlechrome&logoColor=7dd3fc)](https://chromium.googlesource.com/chromium/src)
 
 <br/>
 
-**Velox** is a next-generation desktop browser re-architected for raw speed, clean aesthetics, and zero distractions. Built upon custom-tuned Chromium 134, Velox strips away telemetry and background clutter while introducing deep system-level optimizations and modern workflows.
+**Velox** is a custom Chromium 159 desktop browser engineered for speed, low memory usage, and clean focus. It pairs an Obsidian & Midnight glass interface with Spaces (Workspaces), Tab Islands, aggressive memory management, built-in tracking protection, and DuckDuckGo as the default search engine.
 
-[**Download for Windows**](https://github.com/okinamo-o/Velox/releases/latest/download/VeloxSetup.exe) • [**Download for Linux**](#-linux-installation) • [**Portable ZIP**](https://github.com/okinamo-o/Velox/releases/latest/download/Velox-v134.0.6998.184-Portable-x64.zip) • [**View Showcase Site**](dist/website/index.html)
+[**Download Windows Installer**](https://github.com/okinamo-o/Velox/releases/latest/download/velox_installer.exe) · [**Download Portable ZIP**](https://github.com/okinamo-o/Velox/releases/latest/download/velox-v159.0.8154.59-win-x64-portable.zip) · [**All Releases**](https://github.com/okinamo-o/Velox/releases) · [**Build Status & Docs**](docs/STATUS.md)
 
 </div>
 
 ---
 
-## ✨ Key Highlights
+## Key Features
 
-### 🛡️ Native Velox Shield
-Content blocking baked directly into the network loader pipeline. Ads, third-party tracking beacons, cryptominers, and fingerprinting scripts are dropped before they ever reach the DOM—eliminating JavaScript bloat and speeding up page loads by up to 3×.
-
-### 🏝️ Opera One Tab Islands
-Tabs group automatically into color-coded context islands. Collapse entire research clusters with one click, slide smoothly between active sessions, and enjoy custom glowing visual identifiers.
-
-### 🌌 Customizable Spaces (Workspaces)
-Effortlessly organize tabs into isolated workflows (e.g. *Work*, *Personal*, *Gaming*, *Dev*, *Study*).
-- Switch instantly with hotkeys (<kbd>Ctrl</kbd> + <kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd> or <kbd>Alt</kbd> + <kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd>) or the toolbar pill.
-- **Double-click or Right-click** any Space to rename it with custom names and quick preset chips.
-- Inactive spaces freeze background tabs automatically to save 0 KB wasted RAM.
-
-### 📝 New Tab Scratchpad & Focus Dashboard
-`chrome://newtab` now features a glassmorphic command center with a persistent quick scratchpad, focus session timer, and real-time shield & RAM statistics.
-
-### ⚡ Ultra Hardware Acceleration
-- Custom-tuned GPU rasterization and WebGL shader pipelines.
-- Sub-350ms cold launch latency.
-- Aggressive memory saver algorithms that suspend dormant tabs without losing state.
-
-### 🔒 Zero Background Clutter & No Lingering Apps
-When you close Velox, it actually exits. Hidden background mode is completely disabled, meaning no lingering system tray icons, no background resource drain, and zero silent updates eating your CPU.
-
-### 🎨 Cyber / Glassmorphic UI
-- Neon accent border glows and translucent materials.
-- Modern non-client window frame integration.
-- Custom vector icons and smooth window control buttons.
-
-### 🔔 Intelligent Dynamic Updates
-Velox stays out of your way. Update buttons only appear in your toolbar when an actual update is ready to apply. Click once, relaunch, and resume your exact tabs automatically.
+| Feature | Description |
+| :--- | :--- |
+| **Workspaces (Spaces)** | Organize tabs into isolated named Spaces with custom colors, `Ctrl+1/2/3` switching, cross-window transfers, Recently Closed persistence, Saved Tab Group identity, and automatic legacy M134 profile migration. |
+| **RAM Optimization Suite** | Space-aware lazy session restore (loads only the active tab on startup), 10-minute inactive Space auto-unload with manual right-click unload options, disabled preloading and spare renderer overhead, and 4-tab process sharing. |
+| **Native Shield & Privacy** | Network-level content blocking, per-session domain-keyed fingerprint farbling, reporting disabled, and DuckDuckGo pre-populated as the default search provider via a durable C++ override. |
+| **Tab Islands & Split View** | Frosted-glass color-coded tab groups, Split View pane preservation across windows and restarts, and high-contrast active tab highlighting tailored to the Obsidian & Midnight palette. |
+| **Obsidian Glass Dashboard** | Redesigned `chrome://newtab` with a dusk dunes backdrop, vector emblem, permanent drag-snap clock, customizable glass widgets, scratchpad, focus tasks, and instant cached rendering. |
+| **Super-PiP Controls** | Enhanced video Picture-in-Picture with conservative 1,500 ms seek fallback when sites ignore relative or absolute MediaSession seek requests. |
+| **Zero Background Clutter** | Closing Velox exits cleanly with no lingering background processes or tray daemons, while keeping Google sign-in sessions intact across restarts. |
+| **Signed Update Verification** | In-browser update checks enforce pinned RSA-2048 manifest signatures, SHA-256 artifact verification, and Authenticode certificate checks before staging updates. |
 
 ---
 
-## 🚀 Quick Install
+## Download & Install
 
-### 🪟 Windows Installation
+### Windows (10 / 11, 64-bit)
 
-#### Option 1: Standalone Installer (Recommended)
-Download and run the latest standalone setup:
-👉 **[Download VeloxSetup.exe](https://github.com/okinamo-o/Velox/releases/latest/download/VeloxSetup.exe)**
+#### Option 1 — Standalone Installer (Recommended)
+Download and run the latest installer:
+- **[velox_installer.exe](https://github.com/okinamo-o/Velox/releases/latest/download/velox_installer.exe)**
 
-#### Option 2: Portable Edition (Zero Install)
-Download the portable ZIP archive, extract it anywhere (including a USB drive), and run `velox.exe`:
-👉 **[Download Portable ZIP](https://github.com/okinamo-o/Velox/releases/latest/download/Velox-v134.0.6998.184-Portable-x64.zip)**
+#### Option 2 — Portable Edition (No Install)
+Download, extract anywhere (including USB storage), and run `velox.exe` / `chrome.exe`:
+- **[velox-v159.0.8154.59-win-x64-portable.zip](https://github.com/okinamo-o/Velox/releases/latest/download/velox-v159.0.8154.59-win-x64-portable.zip)**
 
-#### Option 3: Windows Package Manager (`winget`)
-Install in one command via PowerShell or Command Prompt:
+#### Option 3 — Windows Package Manager (`winget`)
 ```powershell
 winget install Velox.VeloxBrowser
 ```
 
 ---
 
-### 🐧 Linux Installation
+## Checksums & Release Verification
 
-#### Option 1: 1-Click Quick Runner (Wine / Proton)
-Run this single command in your terminal to download Velox, configure the environment, and integrate application menu shortcuts:
-```bash
-curl -sSL https://raw.githubusercontent.com/okinamo-o/Velox/main/scripts/velox-linux.sh | bash -s -- --wine
-```
+Every release publishes `SHA256SUMS.txt`, `SHA512SUMS.txt`, and `version.json` alongside the installer and portable archive in [GitHub Releases](https://github.com/okinamo-o/Velox/releases).
 
-#### Option 2: Build Native Linux Binary from Source
-You can compile native Velox directly on Linux using our patch set:
-```bash
-# View interactive build instructions:
-curl -sSL https://raw.githubusercontent.com/okinamo-o/Velox/main/scripts/velox-linux.sh | bash -s -- --build
-```
-Or follow the [Building From Source](#-building-from-source) instructions below.
-
----
-
-## 📁 Repository Structure
-
-```
-Velox/
-├── branding/          # Official Velox logos, SVG assets, and icons
-├── dist/              # Release tools, website landing page, and manifests
-│   ├── website/       # Production dark-mode product showcase site
-│   ├── winget/        # Official Microsoft winget package manifest
-│   ├── package_release.ps1 # 1-click release compilation & staging script
-│   └── version.json   # Auto-update version manifest
-├── docs/              # Architecture, security, and building documentation
-├── patches/           # Complete patch series applied over Chromium
-│   ├── 0001-...       # Velox branding & install modes
-│   ├── ...            # Shield blocking, memory tuning, Tab Islands
-│   └── 0016-...       # Latest Tab Islands & dynamic update infrastructure
-├── scripts/           # Python & PowerShell build and utility scripts
-├── LICENSE            # BSD 3-Clause License
-└── README.md          # Project documentation
-```
-
----
-
-## 🛠️ Building From Source
-
-### Building on Windows (10 / 11 64-bit)
-1. **Prerequisites**: Visual Studio 2022 (with *Desktop development with C++*, MFC, ATL, and Windows 10/11 SDK) and Google `depot_tools`.
 ```powershell
-# 1. Clone this repository
-git clone https://github.com/okinamo-o/Velox.git D:\Velox
-cd D:\Velox
-
-# 2. Fetch Chromium source via depot_tools
-fetch --no-history chromium
-
-# 3. Apply Velox Patches
-python scripts/apply_patches.py
-
-# 4. Generate build configuration
-gn gen out/Default --args="target_os=\"win\" target_cpu=\"x64\" is_debug=false is_component_build=false symbol_level=0 enable_widevine=true proprietary_codecs=true ffmpeg_branding=\"Chrome\""
-
-# 5. Compile Velox
-autoninja -C out/Default chrome mini_installer
-```
-
-### Building on Linux (Ubuntu / Debian / Arch / Fedora)
-1. **Prerequisites**: Google `depot_tools`, `git`, `python3`, `curl`, and standard C++ build essentials.
-```bash
-# 1. Fetch Chromium source code
-mkdir -p ~/velox-src && cd ~/velox-src
-fetch --nohooks chromium
-cd src && git checkout -b velox-134 refs/tags/134.0.6998.182
-gclient sync -D
-
-# 2. Clone Velox and apply patches
-git clone https://github.com/okinamo-o/Velox.git ~/Velox
-for p in ~/Velox/patches/*.patch; do patch -p1 -N < "$p" || true; done
-
-# 3. Generate Linux build configuration
-gn gen out/Release --args="target_os=\"linux\" target_cpu=\"x64\" is_debug=false is_component_build=false is_official_build=true symbol_level=0 enable_widevine=true proprietary_codecs=true ffmpeg_branding=\"Chrome\""
-
-# 4. Compile native Linux binary
-autoninja -C out/Release chrome
+Get-FileHash .\velox_installer.exe -Algorithm SHA256
 ```
 
 ---
 
-## 📄 License & Acknowledgements
+## Repository Structure
 
-- **Velox** is open-source under the [BSD 3-Clause License](LICENSE).
+```text
+Velox/
+├── branding/                  # Official Velox app icons (1:1 square Win32 ICO & 512px PNG)
+├── build/                     # M159 Path A, M159 release, and legacy M134 GN args
+├── dist/                      # Legacy v1/v2 release manifest & packaging helpers
+├── docs/                      # Engineering status, Windows 10 M159 notes, and policy docs
+├── scripts/
+│   ├── velox_target.py        # Single source of truth for M159 (default) / M134 targets
+│   ├── enter_m159_path_a_env.ps1 # Session-scoped VS 2022 + Win11 SDK 10.0.28000 env setup
+│   ├── build_installer.py     # Builds mini_installer and stages velox_installer.exe
+│   ├── package_release.py     # Packages portable ZIP, updates version.json & checksums
+│   ├── check_update.py        # RSA-2048 signed manifest & SHA-256 updater CLI
+│   └── sign_binaries.py       # Authenticode signing and strict certificate verification
+├── tests/                     # Port integrity, security, overlay, and maintenance suites
+├── VELOX_VERSION              # Velox product & upstream Chromium version metadata
+├── LICENSE                    # BSD 3-Clause License
+└── README.md                  # Project documentation
+```
+
+---
+
+## Building From Source (Windows M159 Path A)
+
+### Prerequisites
+- Visual Studio 2022 Build Tools (`VC143` + ATL/MFC)
+- Windows 11 SDK `10.0.28000.0` + Debugging Tools
+- Google `depot_tools` in `D:\depot_tools`
+- Chromium `159.0.8154.59` checkout at `D:\Velox\chromium-159\src`
+
+### Build Chrome, Installer & Release Artifacts
+
+```powershell
+# 1. Enter the session-scoped M159 Path A build environment
+. D:\Velox\scripts\enter_m159_path_a_env.ps1
+
+# 2. Build Chrome (single-job RAM-safe invocation for 16 GB hosts)
+Set-Location D:\Velox\chromium-159\src
+autoninja -C out/PathA -j 1 chrome
+
+# 3. Build mini_installer & stage velox_installer.exe
+python D:\Velox\scripts\build_installer.py
+
+# 4. Package portable ZIP, checksums, and version.json into D:\Velox\releases\
+python D:\Velox\scripts\package_release.py --portable
+```
+
+### Verification Tests
+
+```powershell
+Set-Location D:\Velox
+python -m unittest discover -s tests -p "test_m159_port_integrity.py" -v
+python -m unittest discover -s tests -p "test_phase1_security.py" -v
+python -m unittest discover -s tests -p "test_phase2_overlay.py" -v
+python -m unittest discover -s tests -p "test_phase5_maintenance.py" -v
+```
+
+For legacy M134 rollback builds, pass `--target m134` or set `VELOX_TARGET=m134`.
+
+---
+
+## License & Acknowledgements
+
+- **Velox Browser** is open-source under the [BSD 3-Clause License](LICENSE).
 - Chromium is a trademark of Google LLC. Velox is an independent open-source fork.
